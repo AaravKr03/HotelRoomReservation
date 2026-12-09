@@ -4,6 +4,7 @@ import {
   attachPmsSessionCookie,
   clearPmsSessionCookie,
   isPmsAuthorized,
+  isPmsConfigured,
   verifyPmsCredentials,
 } from "@/lib/guestSession";
 import {
@@ -24,6 +25,13 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   if (!verifySameOrigin(request)) {
     return NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
+  }
+
+  if (!isPmsConfigured()) {
+    return NextResponse.json(
+      { error: "Staff portal credentials are not configured on the server" },
+      { status: 503 }
+    );
   }
 
   const clientIp = getClientIdentifier(request);

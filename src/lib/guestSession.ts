@@ -217,32 +217,28 @@ export function isAuthorizedForBooking(
 // Staff PMS Authentication (Username + Password + Signed HttpOnly Session)
 // ---------------------------------------------------------------------------
 
+export function isPmsConfigured(): boolean {
+  const envUser = process.env.PMS_STAFF_USERNAME?.trim();
+  const envPass = process.env.PMS_ADMIN_KEY?.trim();
+  return Boolean(envUser && envPass && envPass.length >= 12);
+}
+
 export function verifyPmsCredentials(username: string, password: string): boolean {
   const envUser = process.env.PMS_STAFF_USERNAME?.trim();
   const envPass = process.env.PMS_ADMIN_KEY?.trim();
-
-  if (process.env.NODE_ENV === "production") {
-    if (!envUser || !envPass || envPass.length < 4) {
-      return false;
-    }
-    return (
-      constantTimeMatch(username.trim().toLowerCase(), envUser.toLowerCase()) &&
-      constantTimeMatch(password.trim(), envPass)
-    );
+  if (!envUser || !envPass || envPass.length < 12) {
+    return false;
   }
-
-  const expectedUser = envUser || "frontdesk";
-  const expectedPass = envPass && envPass.length >= 4 ? envPass : "2026";
   return (
-    constantTimeMatch(username.trim().toLowerCase(), expectedUser.toLowerCase()) &&
-    constantTimeMatch(password.trim(), expectedPass)
+    constantTimeMatch(username.trim().toLowerCase(), envUser.toLowerCase()) &&
+    constantTimeMatch(password.trim(), envPass)
   );
 }
 
 export function isPmsAuthorized(request: NextRequest): boolean {
   const headerKey = request.headers.get("x-pms-admin-key");
   const envPass = process.env.PMS_ADMIN_KEY?.trim();
-  if (headerKey && envPass && constantTimeMatch(headerKey, envPass)) {
+  if (headerKey && envPass && envPass.length >= 12 && constantTimeMatch(headerKey, envPass)) {
     return true;
   }
 

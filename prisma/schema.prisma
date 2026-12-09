@@ -7,6 +7,63 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ---------------------------------------------------------------------------
+// Domain Enums (PostgreSQL-backed type safety)
+//
+// Date & Timezone Conventions:
+// - Stay dates (`checkIn`, `checkOut`, `stayDate`) are stored as calendar
+//   dates (`YYYY-MM-DD`) in each property's local calendar (`Property.timezone`)
+//   so UTC offsets or DST transitions never shift nights or billing counts.
+// - Instant timestamps (`expiresAt`, `createdAt`, `updatedAt`) are UTC instants.
+// ---------------------------------------------------------------------------
+
+enum ClimateOption {
+  AC
+  NON_AC
+}
+
+enum HoldStatus {
+  ACTIVE
+  CONVERTED
+  EXPIRED
+  RELEASED
+}
+
+enum ReservationStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  CANCELLED
+}
+
+enum PmsSyncStatus {
+  SYNCED
+  PENDING
+  FAILED
+}
+
+enum PaymentStatus {
+  AUTHORIZED
+  CAPTURED
+  REFUNDED
+}
+
+enum SyncDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum SyncAction {
+  CREATE_BOOKING
+  CANCEL_BOOKING
+  ARI_UPDATE
+}
+
+enum SyncLogStatus {
+  SYNCED
+  RETRYING
+  FAILED
+}
+
 model GuestUser {
   id           String          @id @default(cuid())
   name         String
@@ -104,12 +161,12 @@ model InventoryHold {
   checkOut    String
   adults      Int
   children    Int
-  climate     String     // AC | NON_AC
-  quantity    Int        @default(1)
+  climate     ClimateOption
+  quantity    Int           @default(1)
   totalMinor  Int
   expiresAt   DateTime
-  status      String     @default("ACTIVE") // ACTIVE | CONVERTED | EXPIRED | RELEASED
-  createdAt   DateTime   @default(now())
+  status      HoldStatus    @default(ACTIVE)
+  createdAt   DateTime      @default(now())
 
   @@index([roomTypeId, status, expiresAt])
   @@index([guestUserId])
@@ -131,18 +188,18 @@ model Reservation {
   nights            Int
   adults            Int
   children          Int
-  climate           String             // AC | NON_AC
+  climate           ClimateOption
   guestName         String
   guestEmail        String
   specialRequests   String             @default("")
-  status            String             @default("CONFIRMED") // PENDING_PAYMENT | CONFIRMED | CANCELLED
+  status            ReservationStatus  @default(CONFIRMED)
   roomSubtotalMinor Int
   taxesMinor        Int
   cityFeesMinor     Int
   totalMinor        Int
   currency          String             @default("USD")
   pmsReservationId  String
-  pmsSyncStatus     String             @default("SYNCED") // SYNCED | PENDING | FAILED
+  pmsSyncStatus     PmsSyncStatus      @default(SYNCED)
   nightlyBreakdowns NightlyBreakdown[]
   payments          Payment[]
   pmsSyncLogs       PmsSyncLog[]
@@ -167,9 +224,9 @@ model Payment {
   id              String      @id @default(cuid())
   reservationId   String
   reservation     Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
-  provider        String      @default("stripe_sandbox")
-  paymentIntentId String      @unique
-  status          String      // AUTHORIZED | CAPTURED | REFUNDED
+  provider        String        @default("stripe_sandbox")
+  paymentIntentId String        @unique
+  status          PaymentStatus
   amountMinor     Int
   currency        String      @default("USD")
   cardBrand       String
@@ -183,9 +240,9 @@ model PmsSyncLog {
   reservationId String?
   reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
   roomTypeId    String?
-  direction     String       // OUTBOUND | INBOUND
-  action        String       // CREATE_BOOKING | CANCEL_BOOKING | ARI_UPDATE
-  status        String       // SYNCED | RETRYING | FAILED
+  direction     SyncDirection
+  action        SyncAction
+  status        SyncLogStatus
   payloadJson   String
   responseJson  String?
   attempts      Int          @default(1)
