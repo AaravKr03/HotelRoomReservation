@@ -31,16 +31,22 @@ export async function POST(request: NextRequest) {
       { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
     );
   }
+  let body: unknown;
   try {
-    const body = await request.json();
-    const parsed = HoldSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid hold request", issues: parsed.error.flatten() },
-        { status: 400 }
-      );
-    }
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: "Malformed JSON body" }, { status: 400 });
+  }
 
+  const parsed = HoldSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid hold request", issues: parsed.error.flatten() },
+      { status: 400 }
+    );
+  }
+
+  try {
     const session = readGuestSession(request);
     const existingOwner = readOwnerToken(request);
     const ownerToken = existingOwner ?? generateOwnerToken();
@@ -59,8 +65,9 @@ export async function POST(request: NextRequest) {
       attachOwnerTokenCookie(request, response, ownerToken);
     }
     return response;
-  } catch {
-    return NextResponse.json({ error: "Malformed JSON body" }, { status: 400 });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Could not lock inventory";
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
 

@@ -1,6 +1,15 @@
 import PDFDocument from "pdfkit";
+import Helvetica from "pdfkit/standard-fonts/Helvetica";
+import HelveticaBold from "pdfkit/standard-fonts/HelveticaBold";
 import { formatMoney } from "@/lib/utils";
 import { stripControlChars } from "@/lib/security";
+
+const pdfCtor = PDFDocument as typeof PDFDocument & {
+  registerStdFonts?: (...fonts: unknown[]) => void;
+};
+if (typeof pdfCtor.registerStdFonts === "function") {
+  pdfCtor.registerStdFonts(Helvetica, HelveticaBold);
+}
 
 interface ReceiptInput {
   confirmationCode: string;

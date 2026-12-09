@@ -43,7 +43,14 @@ const STRIPE_PK = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim() ?? "";
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { hydrated, currentUser, activeHold, releaseHold, confirmReservation } = useBooking();
+  const {
+    hydrated,
+    currentUser,
+    activeHold,
+    createHold,
+    releaseHold,
+    confirmReservation,
+  } = useBooking();
   const [lockedHold, setLockedHold] = useState<InventoryHold | null>(null);
 
   const [secondsLeft, setSecondsLeft] = useState(900);
@@ -399,8 +406,34 @@ export default function CheckoutPage() {
           </motion.div>
 
           {errorMessage && (
-            <div className="rounded-2xl border border-rose-500/35 bg-rose-500/15 px-4 py-3 text-xs font-semibold text-rose-600 dark:text-rose-300">
-              {errorMessage}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/35 bg-rose-500/15 px-4 py-3 text-xs font-semibold text-rose-600 dark:text-rose-300">
+              <span>{errorMessage}</span>
+              {errorMessage.toLowerCase().includes("hold") && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setErrorMessage("");
+                    try {
+                      const plan =
+                        room.ratePlans.find((p) => p.id === displayHold.ratePlanId) ??
+                        room.ratePlans[0];
+                      await createHold(room, plan, displayHold.climate, {
+                        checkIn: displayHold.checkIn,
+                        checkOut: displayHold.checkOut,
+                        adults: displayHold.adults,
+                        children: displayHold.children,
+                      });
+                    } catch (err) {
+                      setErrorMessage(
+                        err instanceof Error ? err.message : "Could not re-lock suite."
+                      );
+                    }
+                  }}
+                  className="rounded-full bg-[var(--accent-obsidian)] px-3.5 py-1.5 text-[11px] font-bold text-[var(--accent-foreground)]"
+                >
+                  Re-lock Suite & Retry
+                </button>
+              )}
             </div>
           )}
 

@@ -43,7 +43,8 @@ export function getClientIdentifier(request: NextRequest): string {
 
 export function verifySameOrigin(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
-  const host = request.headers.get("host");
+  const rawHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  const host = rawHost?.split(",")[0]?.trim();
   if (!origin) return true; // Non-browser / curl / same-origin fetch without Origin header
   if (!host) return false;
   try {

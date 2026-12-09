@@ -207,78 +207,90 @@ export async function createAtomicHold(input: {
     input.climate
   );
 
-  return prisma.$transaction(async (tx) => {
-    await sweepExpiredHoldsTx(tx);
-    await ensureInventoryRowsTx(tx, room.id, dates, room.totalAllotment);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        await sweepExpiredHoldsTx(tx);
+        await ensureInventoryRowsTx(tx, room.id, dates, room.totalAllotment);
 
-    const rows = await tx.dailyInventory.findMany({
-      where: { roomTypeId: room.id, stayDate: { in: dates } },
-      orderBy: { stayDate: "asc" },
-    });
+        const rows = await tx.dailyInventory.findMany({
+          where: { roomTypeId: room.id, stayDate: { in: dates } },
+          orderBy: { stayDate: "asc" },
+        });
 
-    for (const row of rows) {
-      const open = row.totalAllotment - row.bookedCount - row.heldCount;
-      if (row.stopSell || open < 1) {
+        for (const row of rows) {
+          const open = row.totalAllotment - row.bookedCount - row.heldCount;
+          if (row.stopSell || open < 1) {
+            return {
+              ok: false as const,
+              error: `No rooms available on ${row.stayDate}`,
+            };
+          }
+          const updated = await tx.dailyInventory.updateMany({
+            where: {
+              id: row.id,
+              stopSell: false,
+              bookedCount: row.bookedCount,
+              heldCount: row.heldCount,
+            },
+            data: { heldCount: { increment: 1 } },
+          });
+          if (updated.count !== 1) {
+            throw new Error(`CONCURRENT_RETRY_${row.stayDate}`);
+          }
+        }
+
+        const holdId = `hold_${crypto.randomBytes(8).toString("hex")}`;
+        const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+        const hold = await tx.inventoryHold.create({
+          data: {
+            holdId,
+            guestUserId: input.guestUserId ?? null,
+            ownerToken: input.ownerToken ?? "",
+            roomTypeId: room.id,
+            ratePlanId: ratePlan.id,
+            checkIn: input.checkIn,
+            checkOut: input.checkOut,
+            adults: input.adults,
+            children: input.children,
+            climate: breakdown.climate,
+            quantity: 1,
+            totalMinor: breakdown.totalMinor,
+            expiresAt,
+            status: "ACTIVE",
+          },
+        });
+
         return {
-          ok: false as const,
-          error: `No rooms available on ${row.stayDate}`,
+          ok: true as const,
+          hold: {
+            holdId: hold.holdId,
+            roomId: hold.roomTypeId,
+            ratePlanId: hold.ratePlanId,
+            checkIn: hold.checkIn,
+            checkOut: hold.checkOut,
+            adults: hold.adults,
+            children: hold.children,
+            guests: hold.adults + hold.children,
+            climate: hold.climate as ClimateChoice,
+            expiresAt: hold.expiresAt.getTime(),
+            status: hold.status,
+            breakdown,
+          },
         };
-      }
-      // Optimistic concurrency guard on each night
-      const updated = await tx.dailyInventory.updateMany({
-        where: {
-          id: row.id,
-          stopSell: false,
-          bookedCount: row.bookedCount,
-          heldCount: row.heldCount,
-        },
-        data: { heldCount: { increment: 1 } },
       });
-      if (updated.count !== 1) {
-        throw new Error(`Concurrent inventory update on ${row.stayDate}`);
+    } catch (err) {
+      const isRetry =
+        err instanceof Error && err.message.startsWith("CONCURRENT_RETRY_");
+      if (!isRetry || attempt === 2) {
+        throw err;
       }
+      await new Promise((r) => setTimeout(r, 30 + attempt * 40));
     }
+  }
 
-    const holdId = `hold_${crypto.randomBytes(8).toString("hex")}`;
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-
-    const hold = await tx.inventoryHold.create({
-      data: {
-        holdId,
-        guestUserId: input.guestUserId ?? null,
-        ownerToken: input.ownerToken ?? "",
-        roomTypeId: room.id,
-        ratePlanId: ratePlan.id,
-        checkIn: input.checkIn,
-        checkOut: input.checkOut,
-        adults: input.adults,
-        children: input.children,
-        climate: breakdown.climate,
-        quantity: 1,
-        totalMinor: breakdown.totalMinor,
-        expiresAt,
-        status: "ACTIVE",
-      },
-    });
-
-    return {
-      ok: true as const,
-      hold: {
-        holdId: hold.holdId,
-        roomId: hold.roomTypeId,
-        ratePlanId: hold.ratePlanId,
-        checkIn: hold.checkIn,
-        checkOut: hold.checkOut,
-        adults: hold.adults,
-        children: hold.children,
-        guests: hold.adults + hold.children,
-        climate: hold.climate as ClimateChoice,
-        expiresAt: hold.expiresAt.getTime(),
-        status: hold.status,
-        breakdown,
-      },
-    };
-  });
+  return { ok: false as const, error: "Could not lock inventory. Please try again." };
 }
 
 export async function getActiveHold(holdId: string) {

@@ -57,6 +57,8 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
   );
   const [amenitiesModalOpen, setAmenitiesModalOpen] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
+  const [isReserving, setIsReserving] = useState(false);
+  const [reserveError, setReserveError] = useState("");
 
   const nights = calculateNights(filters.checkIn, filters.checkOut);
   const maxGuests = room.maxAdults + room.maxChildren;
@@ -92,11 +94,20 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
     [room, selectedPlan, filters.checkIn, filters.checkOut, selectedClimate]
   );
 
-  const handleBookNow = () => {
-    if (isSoldOut) return;
-    updateFilters({ preferredClimate: selectedClimate });
-    createHold(room, selectedPlan, selectedClimate);
-    router.push("/checkout");
+  const handleBookNow = async () => {
+    if (isSoldOut || isReserving) return;
+    setReserveError("");
+    setIsReserving(true);
+    try {
+      updateFilters({ preferredClimate: selectedClimate });
+      await createHold(room, selectedPlan, selectedClimate);
+      router.push("/checkout");
+    } catch (err) {
+      setReserveError(
+        err instanceof Error ? err.message : "Unable to lock suite inventory. Please retry."
+      );
+      setIsReserving(false);
+    }
   };
 
   const renderHighlightIcon = (icon: string) => {
@@ -762,6 +773,11 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
 
       {/* Floating Bottom Reserve Sanctuary Pill */}
       <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 px-4">
+        {reserveError && (
+          <div className="pointer-events-auto mx-auto mb-2 max-w-2xl rounded-2xl border border-rose-500/35 bg-[var(--bg-surface-strong)] px-4 py-2 text-center text-xs font-semibold text-rose-600 shadow-lg backdrop-blur-xl dark:text-rose-300">
+            {reserveError}
+          </div>
+        )}
         <div className="pointer-events-auto mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-full border border-[var(--border-glass)] bg-[var(--bg-surface-strong)] py-2 pl-5 pr-2 shadow-[var(--shadow-dock)] backdrop-blur-2xl sm:gap-4 sm:py-2.5 sm:pl-6 sm:pr-2.5">
           <div className="min-w-0">
             <p className="truncate text-[11px] font-medium text-[var(--text-secondary)] sm:text-xs">
@@ -776,19 +792,21 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
 
           <motion.button
             whileTap={{ scale: 0.96 }}
-            whileHover={{ scale: isSoldOut ? 1 : 1.02 }}
+            whileHover={{ scale: isSoldOut || isReserving ? 1 : 1.02 }}
             transition={SPRING_BOUNCY}
-            disabled={isSoldOut}
+            disabled={isSoldOut || isReserving}
             onClick={handleBookNow}
             className={cn(
               "inline-flex shrink-0 items-center gap-2 rounded-full px-5 py-3 text-sm font-bold shadow-lg transition-colors sm:gap-2.5 sm:px-7 sm:py-3.5",
               isSoldOut
                 ? "cursor-not-allowed bg-slate-400 text-white"
-                : "bg-[var(--accent-obsidian)] text-[var(--accent-foreground)] hover:opacity-90"
+                : "bg-[var(--accent-obsidian)] text-[var(--accent-foreground)] hover:opacity-90 disabled:opacity-70"
             )}
           >
-            <span>{isSoldOut ? "Sold Out" : "Reserve Sanctuary"}</span>
-            {!isSoldOut && <ChevronRight className="h-4 w-4" />}
+            <span>
+              {isSoldOut ? "Sold Out" : isReserving ? "Locking Suite..." : "Reserve Sanctuary"}
+            </span>
+            {!isSoldOut && !isReserving && <ChevronRight className="h-4 w-4" />}
           </motion.button>
         </div>
       </div>

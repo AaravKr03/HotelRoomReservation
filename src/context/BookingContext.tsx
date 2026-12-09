@@ -112,8 +112,9 @@ interface BookingContextValue {
   createHold: (
     room: HotelRoom,
     ratePlan: RatePlan,
-    climateOverride?: ClimateChoice
-  ) => InventoryHold;
+    climateOverride?: ClimateChoice,
+    stayOverride?: { checkIn: string; checkOut: string; adults: number; children: number }
+  ) => Promise<InventoryHold>;
   releaseHold: () => void;
   reservations: ReservationRecord[];
   confirmReservation: (payload: {
@@ -140,7 +141,6 @@ interface BookingContextValue {
 }
 
 const BookingContext = createContext<BookingContextValue | null>(null);
-const holdPromiseMap = new Map<string, Promise<string | null>>();
 
 function getFutureDate(daysAhead: number): string {
   const d = new Date();
@@ -295,82 +295,71 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const createHold = useCallback(
-    (
+    async (
       room: HotelRoom,
       ratePlan: RatePlan,
-      climateOverride?: ClimateChoice
-    ): InventoryHold => {
+      climateOverride?: ClimateChoice,
+      stayOverride?: { checkIn: string; checkOut: string; adults: number; children: number }
+    ): Promise<InventoryHold> => {
       const chosenClimate = climateOverride ?? filters.preferredClimate;
       const effectiveClimate: ClimateChoice = room.climateOptions.includes(chosenClimate)
         ? chosenClimate
         : room.climateOptions[0];
 
-      const totalGuests = filters.adults + filters.children;
+      const checkIn = stayOverride?.checkIn ?? filters.checkIn;
+      const checkOut = stayOverride?.checkOut ?? filters.checkOut;
+      const adults = stayOverride?.adults ?? filters.adults;
+      const children = stayOverride?.children ?? filters.children;
+      const totalGuests = adults + children;
       const breakdown = calculatePriceBreakdown(
         room,
         ratePlan,
-        filters.checkIn,
-        filters.checkOut,
+        checkIn,
+        checkOut,
         1,
         effectiveClimate
       );
-      const localHoldId = `hold_${Math.random().toString(36).slice(2, 10)}`;
-      const hold: InventoryHold = {
-        holdId: localHoldId,
-        roomId: room.id,
-        ratePlanId: ratePlan.id,
-        checkIn: filters.checkIn,
-        checkOut: filters.checkOut,
-        adults: filters.adults,
-        children: filters.children,
-        guests: totalGuests,
-        climate: effectiveClimate,
-        roomsCount: 1,
-        expiresAt: Date.now() + 15 * 60 * 1000,
-        breakdown,
-      };
-      setActiveHold(hold);
-      try {
-        sessionStorage.setItem("avelo_active_hold", JSON.stringify(hold));
-      } catch {}
 
-      const holdReq = fetch("/api/holds", {
+      const res = await fetch("/api/holds", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           roomId: room.id,
           ratePlanId: ratePlan.id,
-          checkIn: filters.checkIn,
-          checkOut: filters.checkOut,
-          adults: filters.adults,
-          children: filters.children,
+          checkIn,
+          checkOut,
+          adults,
+          children,
           climate: effectiveClimate,
         }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((serverHold) => {
-          if (serverHold?.holdId) {
-            setActiveHold((prev) => {
-              if (prev && prev.holdId === localHoldId) {
-                const updated = {
-                  ...prev,
-                  holdId: serverHold.holdId,
-                  expiresAt: serverHold.expiresAt,
-                };
-                try {
-                  sessionStorage.setItem("avelo_active_hold", JSON.stringify(updated));
-                } catch {}
-                return updated;
-              }
-              return prev;
-            });
-            return serverHold.holdId as string;
-          }
-          return null;
-        })
-        .catch(() => null);
+      });
 
-      holdPromiseMap.set(localHoldId, holdReq);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.holdId) {
+        throw new Error(data?.error ?? "Could not reserve room inventory. Please try again.");
+      }
+
+      const hold: InventoryHold = {
+        holdId: data.holdId,
+        roomId: room.id,
+        ratePlanId: ratePlan.id,
+        checkIn,
+        checkOut,
+        adults,
+        children,
+        guests: totalGuests,
+        climate: effectiveClimate,
+        roomsCount: 1,
+        expiresAt:
+          typeof data.expiresAt === "number"
+            ? data.expiresAt
+            : Date.now() + 15 * 60 * 1000,
+        breakdown: data.breakdown ?? breakdown,
+      };
+      setActiveHold(hold);
+      try {
+        sessionStorage.setItem("avelo_active_hold", JSON.stringify(hold));
+      } catch {}
       return hold;
     },
     [filters.checkIn, filters.checkOut, filters.adults, filters.children, filters.preferredClimate]
@@ -406,12 +395,7 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       const ratePlan =
         room.ratePlans.find((p) => p.id === activeHold.ratePlanId) ?? room.ratePlans[0];
 
-      let resolvedHoldId = activeHold.holdId;
-      const pendingHold = holdPromiseMap.get(activeHold.holdId);
-      if (pendingHold) {
-        const serverId = await pendingHold;
-        if (serverId) resolvedHoldId = serverId;
-      }
+      const resolvedHoldId = activeHold.holdId;
 
       const intentRes = await fetch("/api/payments/intent", {
         method: "POST",
