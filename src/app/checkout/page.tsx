@@ -24,8 +24,8 @@ export default function CheckoutPage() {
   const [lockedHold, setLockedHold] = useState<InventoryHold | null>(null);
 
   const [secondsLeft, setSecondsLeft] = useState(900);
-  const [guestName, setGuestName] = useState("Bareera Khan");
-  const [guestEmail, setGuestEmail] = useState("bareera@example.com");
+  const [guestName, setGuestName] = useState("Aarav");
+  const [guestEmail, setGuestEmail] = useState("aarav@example.com");
   const [specialRequests, setSpecialRequests] = useState("");
 
   const [cardNumber, setCardNumber] = useState("4242 •••• •••• 4242");

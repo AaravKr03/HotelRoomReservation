@@ -35,12 +35,12 @@ export function HeaderBar() {
         {/* Guest Pill */}
         <div className="hidden items-center gap-2.5 rounded-full border border-[var(--border-glass)] bg-[var(--bg-glass)] py-1.5 pl-1.5 pr-4 shadow-xs backdrop-blur-xl sm:flex">
           <img
-            src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"
-            alt="Guest Avatar"
+            src="/images/aarav-avatar.jpg"
+            alt="Aarav Avatar"
             className="h-7 w-7 rounded-full object-cover"
           />
           <span className="text-xs font-semibold text-[var(--text-primary)]">
-            Welcome, Bareera
+            Welcome, Aarav
           </span>
         </div>
 
