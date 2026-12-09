@@ -51,9 +51,9 @@ function checkTrackedEnvFiles() {
   const tracked = execSync("git ls-files .env*", { cwd: ROOT, encoding: "utf8" })
     .split(/\r?\n/)
     .map((s) => s.trim())
-    .filter((f) => f && f !== ".env.example");
-  assert.equal(tracked.length, 0, `Tracked secret env files found in git:\n${tracked.join("\n")}`);
-  console.log("[PASS] Git tracked .env* check (0 secret .env files tracked)");
+    .filter(Boolean);
+  assert.equal(tracked.length, 0, `Tracked env files found in git:\n${tracked.join("\n")}`);
+  console.log("[PASS] Git tracked .env* check (0 .env* files tracked)");
 }
 
 class CookieJar {

@@ -20,7 +20,7 @@
 
 # local env, agent metadata & sqlite database
 .env
-.env*.local
+.env.*
 .agents/
 /prisma/dev.db
 /prisma/dev.db-journal

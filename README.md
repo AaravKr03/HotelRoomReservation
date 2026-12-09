@@ -43,9 +43,9 @@ A full-stack hotel room reservation, inventory allocation, payment confirmation,
 
 ---
 
-## Environment Variables (`.env.example` Parity)
+## Environment Variables
 
-Copy `.env.example` to `.env` before running locally, and configure all required variables in Vercel Environment Variables:
+Create a local `.env` (gitignored) before running locally, and configure all required variables in Vercel Environment Variables:
 
 | Variable | Required | Description |
 | --- | --- | --- |
