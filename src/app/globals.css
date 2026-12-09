@@ -10,6 +10,7 @@
   /* Botanical Sanctuary Palette: Evergreen #1F3B2E, Moss #3C5A3A, Leaf #6B8E23, Sage #A3B18A, Soft Lime #C7D5A6, Sunlit Beige #DCD2B5 */
   --bg-canvas: #f4efe2;
   --bg-surface: rgba(255, 255, 255, 0.76);
+  --bg-surface-strong: rgba(255, 255, 255, 0.90);
   --bg-glass: rgba(255, 255, 255, 0.66);
   --bg-subtle: rgba(220, 210, 181, 0.55);
   --bg-dock: rgba(31, 59, 46, 0.84);
@@ -37,6 +38,7 @@
 html.dark {
   --bg-canvas: #12231b;
   --bg-surface: rgba(31, 59, 46, 0.72);
+  --bg-surface-strong: rgba(22, 44, 33, 0.90);
   --bg-glass: rgba(31, 59, 46, 0.58);
   --bg-subtle: rgba(44, 76, 60, 0.65);
   --bg-dock: rgba(18, 35, 27, 0.82);

@@ -14,13 +14,14 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { HOTEL_ROOMS } from "@/data/hotels";
-import { useBooking } from "@/context/BookingContext";
+import { useBooking, type InventoryHold } from "@/context/BookingContext";
 import { formatMoney, formatShortDate } from "@/lib/utils";
 import { SPRING_BOUNCY, SPRING_SMOOTH } from "@/components/MotionPrimitives";
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { activeHold, releaseHold, confirmReservation } = useBooking();
+  const { hydrated, activeHold, releaseHold, confirmReservation } = useBooking();
+  const [lockedHold, setLockedHold] = useState<InventoryHold | null>(null);
 
   const [secondsLeft, setSecondsLeft] = useState(900);
   const [guestName, setGuestName] = useState("Bareera Khan");
@@ -34,18 +35,33 @@ export default function CheckoutPage() {
   const [processStage, setProcessStage] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string>("");
 
+  const displayHold = activeHold ?? (isProcessing ? lockedHold : null);
+
   useEffect(() => {
-    if (!activeHold) return;
+    if (!displayHold) return;
     const updateTimer = () => {
-      const rem = Math.max(0, Math.floor((activeHold.expiresAt - Date.now()) / 1000));
+      const rem = Math.max(0, Math.floor((displayHold.expiresAt - Date.now()) / 1000));
       setSecondsLeft(rem);
     };
     updateTimer();
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
-  }, [activeHold]);
+  }, [displayHold]);
 
-  if (!activeHold) {
+  if (!hydrated) {
+    return (
+      <div className="flex min-h-[75vh] flex-col items-center justify-center px-6 text-center">
+        <div className="rounded-[32px] border border-[var(--border-glass)] bg-[var(--bg-surface)] px-8 py-6 shadow-[var(--shadow-card)] backdrop-blur-xl">
+          <Sparkles className="mx-auto h-7 w-7 animate-pulse text-[var(--accent)]" />
+          <p className="mt-3 text-xs font-semibold text-[var(--text-secondary)]">
+            Restoring suite reservation lock...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!displayHold) {
     return (
       <div className="flex min-h-[75vh] flex-col items-center justify-center px-6 text-center">
         <div className="rounded-[32px] border border-[var(--border-glass)] bg-[var(--bg-surface)] p-8 shadow-[var(--shadow-card)] backdrop-blur-xl">
@@ -65,15 +81,16 @@ export default function CheckoutPage() {
     );
   }
 
-  const room = HOTEL_ROOMS.find((r) => r.id === activeHold.roomId) ?? HOTEL_ROOMS[0];
+  const room = HOTEL_ROOMS.find((r) => r.id === displayHold.roomId) ?? HOTEL_ROOMS[0];
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
 
   const handlePay = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isProcessing) return;
+    if (isProcessing || !activeHold) return;
 
     setErrorMessage("");
+    setLockedHold(activeHold);
     setIsProcessing(true);
     try {
       setProcessStage("Authorizing card & verifying 3D Secure...");
@@ -105,6 +122,7 @@ export default function CheckoutPage() {
         err instanceof Error ? err.message : "Payment verification failed. Please retry."
       );
       setIsProcessing(false);
+      setLockedHold(null);
     }
   };
 
@@ -268,7 +286,7 @@ export default function CheckoutPage() {
             className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-obsidian)] py-4 text-sm font-bold text-[var(--accent-foreground)] shadow-xl transition-opacity hover:opacity-90"
           >
             <Lock className="h-4 w-4" />
-            <span>Confirm & Pay {formatMoney(activeHold.breakdown.totalMinor)}</span>
+            <span>Confirm & Pay {formatMoney(displayHold.breakdown.totalMinor)}</span>
           </motion.button>
         </form>
 
@@ -287,10 +305,10 @@ export default function CheckoutPage() {
                 </p>
                 <h3 className="truncate text-sm font-extrabold">{room.name}</h3>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                  {formatShortDate(activeHold.checkIn)} –{" "}
-                  {formatShortDate(activeHold.checkOut)} • {activeHold.adults}A
-                  {activeHold.children > 0 ? `, ${activeHold.children}K` : ""} •{" "}
-                  {activeHold.climate === "AC" ? "AC Suite" : "Non-AC Breeze"}
+                  {formatShortDate(displayHold.checkIn)} –{" "}
+                  {formatShortDate(displayHold.checkOut)} • {displayHold.adults}A
+                  {displayHold.children > 0 ? `, ${displayHold.children}K` : ""} •{" "}
+                  {displayHold.climate === "AC" ? "AC Suite" : "Non-AC Breeze"}
                 </p>
               </div>
             </div>
@@ -298,29 +316,29 @@ export default function CheckoutPage() {
             <div className="mt-5 space-y-2.5 border-t border-[var(--border-subtle)] pt-4 text-xs">
               <div className="flex justify-between text-[var(--text-secondary)]">
                 <span>
-                  {formatMoney(activeHold.breakdown.nightlyRateMinor)} ×{" "}
-                  {activeHold.breakdown.nights} nights
+                  {formatMoney(displayHold.breakdown.nightlyRateMinor)} ×{" "}
+                  {displayHold.breakdown.nights} nights
                 </span>
                 <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-                  {formatMoney(activeHold.breakdown.roomSubtotalMinor)}
+                  {formatMoney(displayHold.breakdown.roomSubtotalMinor)}
                 </span>
               </div>
               <div className="flex justify-between text-[var(--text-secondary)]">
                 <span>Taxes & VAT</span>
                 <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-                  {formatMoney(activeHold.breakdown.taxesMinor)}
+                  {formatMoney(displayHold.breakdown.taxesMinor)}
                 </span>
               </div>
               <div className="flex justify-between text-[var(--text-secondary)]">
                 <span>City & Resort Fee</span>
                 <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-                  {formatMoney(activeHold.breakdown.cityFeesMinor)}
+                  {formatMoney(displayHold.breakdown.cityFeesMinor)}
                 </span>
               </div>
               <div className="flex justify-between border-t border-[var(--border-subtle)] pt-3 text-base font-extrabold text-[var(--text-primary)]">
                 <span>Total Due</span>
                 <span className="tabular-nums">
-                  {formatMoney(activeHold.breakdown.totalMinor)}
+                  {formatMoney(displayHold.breakdown.totalMinor)}
                 </span>
               </div>
             </div>

@@ -88,6 +88,7 @@ interface BookingContextValue {
   filters: SearchFilters;
   updateFilters: (patch: Partial<SearchFilters>) => void;
   setStayNights: (nights: number) => void;
+  hydrated: boolean;
   activeHold: InventoryHold | null;
   createHold: (
     room: HotelRoom,
@@ -153,6 +154,7 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
     "room-kyoto-ryokan",
   ]);
   const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
+  const [hydrated, setHydrated] = useState(false);
   const [activeHold, setActiveHold] = useState<InventoryHold | null>(null);
   const [reservations, setReservations] = useState<ReservationRecord[]>([]);
   const [pmsAuthorized, setPmsAuthorized] = useState(false);
@@ -214,7 +216,17 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       }
       const savedFavs = localStorage.getItem("avelo_favorites");
       if (savedFavs) setFavorites(JSON.parse(savedFavs));
+      const savedHold = sessionStorage.getItem("avelo_active_hold");
+      if (savedHold) {
+        const parsedHold = JSON.parse(savedHold) as InventoryHold;
+        if (parsedHold && typeof parsedHold.expiresAt === "number" && parsedHold.expiresAt > Date.now()) {
+          setActiveHold(parsedHold);
+        } else {
+          sessionStorage.removeItem("avelo_active_hold");
+        }
+      }
     } catch {}
+    setHydrated(true);
 
     refreshFromServer();
   }, [refreshFromServer]);
@@ -290,6 +302,9 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
         breakdown,
       };
       setActiveHold(hold);
+      try {
+        sessionStorage.setItem("avelo_active_hold", JSON.stringify(hold));
+      } catch {}
 
       const holdReq = fetch("/api/holds", {
         method: "POST",
@@ -307,11 +322,20 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
         .then((r) => (r.ok ? r.json() : null))
         .then((serverHold) => {
           if (serverHold?.holdId) {
-            setActiveHold((prev) =>
-              prev && prev.holdId === localHoldId
-                ? { ...prev, holdId: serverHold.holdId, expiresAt: serverHold.expiresAt }
-                : prev
-            );
+            setActiveHold((prev) => {
+              if (prev && prev.holdId === localHoldId) {
+                const updated = {
+                  ...prev,
+                  holdId: serverHold.holdId,
+                  expiresAt: serverHold.expiresAt,
+                };
+                try {
+                  sessionStorage.setItem("avelo_active_hold", JSON.stringify(updated));
+                } catch {}
+                return updated;
+              }
+              return prev;
+            });
             return serverHold.holdId as string;
           }
           return null;
@@ -325,6 +349,9 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
   );
 
   const releaseHold = useCallback(() => {
+    try {
+      sessionStorage.removeItem("avelo_active_hold");
+    } catch {}
     setActiveHold((current) => {
       if (current?.holdId) {
         fetch(`/api/holds?holdId=${encodeURIComponent(current.holdId)}`, {
@@ -408,8 +435,15 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       const data = await confirmRes.json();
       const confirmedRecord = data.reservation as ReservationRecord;
 
+      setReservations((prev) => [
+        confirmedRecord,
+        ...prev.filter((r) => r.confirmationCode !== confirmedRecord.confirmationCode),
+      ]);
       setActiveHold(null);
-      await refreshFromServer();
+      try {
+        sessionStorage.removeItem("avelo_active_hold");
+      } catch {}
+      void refreshFromServer();
       return confirmedRecord;
     },
     [activeHold, refreshFromServer]
@@ -517,6 +551,7 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
         filters,
         updateFilters,
         setStayNights,
+        hydrated,
         activeHold,
         createHold,
         releaseHold,

@@ -760,9 +760,9 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
         </section>
       </div>
 
-      {/* Sticky Bottom Reserve Sanctuary CTA Bar */}
-      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 px-4 pt-3.5 pb-[max(0.9rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:px-8 sm:py-4">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 sm:gap-4">
+      {/* Floating Bottom Reserve Sanctuary Pill */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-40 px-4">
+        <div className="pointer-events-auto mx-auto flex max-w-2xl items-center justify-between gap-3 rounded-full border border-[var(--border-glass)] bg-[var(--bg-surface-strong)] py-2 pl-5 pr-2 shadow-[var(--shadow-dock)] backdrop-blur-2xl sm:gap-4 sm:py-2.5 sm:pl-6 sm:pr-2.5">
           <div className="min-w-0">
             <p className="truncate text-[11px] font-medium text-[var(--text-secondary)] sm:text-xs">
               {breakdown.nights} {breakdown.nights === 1 ? "night" : "nights"} •{" "}
@@ -781,7 +781,7 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
             disabled={isSoldOut}
             onClick={handleBookNow}
             className={cn(
-              "inline-flex shrink-0 items-center gap-2 rounded-full px-6 py-3 text-sm font-bold shadow-lg transition-colors sm:gap-2.5 sm:px-8 sm:py-3.5",
+              "inline-flex shrink-0 items-center gap-2 rounded-full px-5 py-3 text-sm font-bold shadow-lg transition-colors sm:gap-2.5 sm:px-7 sm:py-3.5",
               isSoldOut
                 ? "cursor-not-allowed bg-slate-400 text-white"
                 : "bg-[var(--accent-obsidian)] text-[var(--accent-foreground)] hover:opacity-90"
