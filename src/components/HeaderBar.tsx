@@ -21,10 +21,10 @@ export function HeaderBar() {
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[var(--accent)]">
+            <p className="font-block text-xs uppercase tracking-[0.16em] text-[var(--accent)]">
               Avelo Collection
             </p>
-            <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text-primary)] sm:text-xl">
+            <h1 className="font-editorial text-2xl text-[var(--text-primary)] sm:text-[26px]">
               Private Sanctuaries
             </h1>
           </div>

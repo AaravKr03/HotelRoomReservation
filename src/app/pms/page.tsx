@@ -61,11 +61,11 @@ export default function HotelPmsConsolePage() {
               <Server className="h-6 w-6" />
             </div>
             <div>
-              <h1 className="font-editorial text-xl font-medium tracking-tight sm:text-2xl">
+              <h1 className="font-editorial text-2xl tracking-[0.02em] sm:text-3xl">
                 Hotel Front-Desk Server (PMS)
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
-                Protected by HttpOnly staff session • Two-way SQLite inventory & audit sync.
+                Protected by HttpOnly staff session • Two-way PostgreSQL inventory & audit sync.
               </p>
             </div>
           </div>

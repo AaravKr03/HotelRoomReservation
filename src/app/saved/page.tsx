@@ -21,10 +21,10 @@ export default function SavedPlacesPage() {
       <div className="px-5 pt-2 sm:px-8">
         <div className="mb-5 flex items-center justify-between">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
+            <p className="font-block text-xs uppercase tracking-[0.16em] text-[var(--accent)]">
               Personal Curation
             </p>
-            <h2 className="font-editorial mt-0.5 text-3xl font-medium tracking-tight text-[var(--text-primary)]">
+            <h2 className="font-editorial mt-0.5 text-3xl tracking-[0.02em] text-[var(--text-primary)] sm:text-4xl">
               Saved Places
             </h2>
             <p className="mt-0.5 text-xs font-medium text-[var(--text-secondary)]">

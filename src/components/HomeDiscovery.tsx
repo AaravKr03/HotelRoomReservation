@@ -144,7 +144,7 @@ export function HomeDiscovery() {
                 </div>
 
                 <div className="max-w-2xl">
-                  <h2 className="font-editorial text-[27px] font-medium leading-[1.08] tracking-tight text-[#F4EFE2] sm:text-5xl">
+                  <h2 className="font-editorial text-[34px] leading-[1.02] tracking-[0.02em] text-[#F4EFE2] sm:text-6xl">
                     {activeHero.title}
                   </h2>
                   <p className="mt-3 max-w-lg text-xs leading-relaxed text-[#DCD2B5] sm:text-sm">
@@ -165,7 +165,10 @@ export function HomeDiscovery() {
           </AnimatePresence>
 
           {/* Hero Slide Dots + Arrows */}
-          <div className="absolute right-5 top-5 z-20 flex items-center gap-2 sm:right-9 sm:top-9">
+          <div className="absolute right-5 top-5 z-20 flex items-center gap-2.5 sm:right-9 sm:top-9">
+            <span className="hidden font-block text-sm tracking-[0.14em] text-[#F4EFE2]/90 sm:inline">
+              {`0${heroIdx + 1} / 0${HERO_SLIDES.length}`}
+            </span>
             <div className="hidden items-center gap-1.5 sm:flex">
               {HERO_SLIDES.map((s, idx) => (
                 <button
@@ -217,10 +220,10 @@ export function HomeDiscovery() {
             <section className="px-5 sm:px-10">
               <div className="mb-4 flex items-end justify-between">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
+                  <p className="font-block text-xs uppercase tracking-[0.16em] text-[var(--accent)]">
                     Destinations
                   </p>
-                  <h2 className="font-editorial mt-0.5 text-2xl font-medium tracking-tight text-[var(--text-primary)]">
+                  <h2 className="font-editorial mt-0.5 text-3xl tracking-[0.02em] text-[var(--text-primary)]">
                     Curated Enclaves
                   </h2>
                 </div>
@@ -290,11 +293,11 @@ export function HomeDiscovery() {
             <section>
               <div className="mb-4 flex flex-wrap items-end justify-between gap-3 px-5 sm:px-10">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
+                  <p className="font-block text-xs uppercase tracking-[0.16em] text-[var(--accent)]">
                     Signature Portfolio
                   </p>
                   <div className="mt-0.5 flex items-center gap-2.5">
-                    <h2 className="font-editorial text-2xl font-medium tracking-tight text-[var(--text-primary)] sm:text-3xl">
+                    <h2 className="font-editorial text-3xl tracking-[0.02em] text-[var(--text-primary)] sm:text-[34px]">
                       {showAllRecommended ? "All Available Suites" : "Recommended Stays"}
                     </h2>
                     <span className="rounded-full border border-[var(--border-luxury)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-bold tabular-nums text-[var(--accent)]">
@@ -474,10 +477,10 @@ export function HomeDiscovery() {
             <section className="px-5 pb-4 sm:px-10">
               <div className="mb-4 flex items-center justify-between">
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
+                  <p className="font-block text-xs uppercase tracking-[0.16em] text-[var(--accent)]">
                     Editor&apos;s Spotlight
                   </p>
-                  <h2 className="font-editorial mt-0.5 text-2xl font-medium tracking-tight text-[var(--text-primary)]">
+                  <h2 className="font-editorial mt-0.5 text-3xl tracking-[0.02em] text-[var(--text-primary)]">
                     Explore New Horizons
                   </h2>
                 </div>
@@ -504,7 +507,7 @@ export function HomeDiscovery() {
                         {featuredSpotlight.location} • From{" "}
                         {formatMoney(featuredSpotlight.baseNightlyMinor)}/night
                       </p>
-                      <h3 className="font-editorial mt-1 text-2xl font-medium tracking-tight sm:text-4xl">
+                      <h3 className="font-editorial mt-1 text-3xl tracking-[0.02em] sm:text-[42px]">
                         {featuredSpotlight.name}
                       </h3>
                       <div className="mt-3 inline-flex items-center gap-2 rounded-full border border-[#C7D5A6]/35 bg-[#1F3B2E]/65 px-3.5 py-1 text-xs font-semibold backdrop-blur-md">

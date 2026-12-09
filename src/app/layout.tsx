@@ -1,9 +1,22 @@
 import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
 import { AppMotionProvider } from "@/components/MotionPrimitives";
 import { BookingProvider } from "@/context/BookingContext";
 import { FloatingDock } from "@/components/FloatingDock";
 import { RouteTransitionBar } from "@/components/RouteTransitionBar";
+
+const obliskFont = localFont({
+  src: "./fonts/OBLISK.otf",
+  variable: "--font-oblisk",
+  display: "swap",
+});
+
+const theblockFont = localFont({
+  src: "./fonts/Theblock-Regular.ttf",
+  variable: "--font-theblock",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Avelo Stays — Private Sanctuary & Luxury Hotel Reservations",
@@ -27,7 +40,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${obliskFont.variable} ${theblockFont.variable}`}
+      suppressHydrationWarning
+    >
       <body className="min-h-screen overflow-x-clip antialiased selection:bg-[var(--accent)] selection:text-white">
         <AppMotionProvider>
           <BookingProvider>

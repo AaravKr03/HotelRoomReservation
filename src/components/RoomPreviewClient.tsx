@@ -157,13 +157,13 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--accent)]">
+              <p className="font-block text-xs uppercase tracking-[0.18em] text-[var(--accent)]">
                 {room.propertyName}
               </p>
               <motion.h1
                 layoutId={`room-title-${room.id}`}
                 transition={SPRING_SMOOTH}
-                className="font-editorial mt-1 text-3xl font-medium tracking-tight text-[var(--text-primary)] sm:text-4xl"
+                className="font-editorial mt-1 text-4xl tracking-[0.02em] text-[var(--text-primary)] sm:text-5xl"
               >
                 {room.name}
               </motion.h1>
@@ -769,7 +769,7 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
               {filters.adults}A{filters.children > 0 ? `, ${filters.children}K` : ""} •{" "}
               {selectedClimate === "AC" ? "AC" : "Non-AC"}
             </p>
-            <p className="text-lg font-extrabold tabular-nums text-[var(--text-primary)] sm:text-xl">
+            <p className="font-block text-2xl tabular-nums tracking-[0.03em] text-[var(--text-primary)] sm:text-[26px]">
               {formatMoney(breakdown.totalMinor)}
             </p>
           </div>

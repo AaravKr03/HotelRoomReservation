@@ -46,10 +46,10 @@ export default function TripsItineraryPage() {
       <div className="mx-auto max-w-4xl space-y-6 px-5 pt-2 sm:px-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
+            <p className="font-block text-xs uppercase tracking-[0.16em] text-[var(--accent)]">
               Concierge Dossier
             </p>
-            <h2 className="font-editorial mt-0.5 text-3xl font-medium tracking-tight text-[var(--text-primary)]">
+            <h2 className="font-editorial mt-0.5 text-3xl tracking-[0.02em] text-[var(--text-primary)] sm:text-4xl">
               Your Stays & Itinerary
             </h2>
             <p className="mt-0.5 text-xs font-medium text-[var(--text-secondary)]">
