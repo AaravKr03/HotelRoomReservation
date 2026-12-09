@@ -1,5 +1,7 @@
 # Avelo Stays — Full-Stack Luxury Hotel Room Reservation Platform
 
+[![CI](https://github.com/AaravKr03/HotelRoomReservation/actions/workflows/ci.yml/badge.svg)](https://github.com/AaravKr03/HotelRoomReservation/actions/workflows/ci.yml)
+
 A full-stack hotel room reservation, inventory allocation, payment confirmation, PDF tax receipt, and Property Management System (PMS) synchronization platform built with **Next.js 15 App Router**, **TypeScript**, **Prisma ORM + PostgreSQL**, **Tailwind CSS v4**, and **Framer Motion**.
 
 **Live Deployment:** [https://hotel-seven-swart.vercel.app](https://hotel-seven-swart.vercel.app)

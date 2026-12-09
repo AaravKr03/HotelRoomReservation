@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Test, Build & Security Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Automated test suite
+        run: npm test
+
+      - name: Next.js production build
+        run: npm run build
+        env:
+          DATABASE_URL: "postgresql://ci:ci@localhost:5432/avelo_ci_placeholder"
+          SESSION_SECRET: "ci-non-secret-hmac-placeholder-minimum-32-chars"
+          PMS_STAFF_USERNAME: "ci-staff-placeholder"
+          PMS_ADMIN_KEY: "ci-staff-password-placeholder-12plus"
+          STRIPE_WEBHOOK_SECRET: "ci-webhook-placeholder-32-plus-chars"
+
+      - name: Bundle secret & git hygiene audit
+        run: npm run security:check
