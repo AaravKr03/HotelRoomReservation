@@ -28,11 +28,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen overflow-x-hidden antialiased selection:bg-[var(--accent)] selection:text-white">
+      <body className="min-h-screen overflow-x-clip antialiased selection:bg-[var(--accent)] selection:text-white">
         <AppMotionProvider>
           <BookingProvider>
             <RouteTransitionBar />
-            <div className="relative mx-auto min-h-screen w-full max-w-7xl overflow-x-hidden pb-32 sm:pb-36">
+            <div className="relative mx-auto min-h-screen w-full max-w-7xl overflow-x-clip pb-32 sm:pb-36">
               {children}
             </div>
             <FloatingDock />

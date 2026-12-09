@@ -118,28 +118,24 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
 
   return (
     <div className="min-h-screen pb-36">
-      {/* Top Floating Bar */}
-      <div className="sticky top-0 z-30 flex items-center justify-between bg-[var(--bg-canvas)]/80 px-5 py-4 backdrop-blur-xl sm:px-8">
+      {/* Top Floating Controls */}
+      <div className="pointer-events-none sticky top-3 z-30 mx-auto flex max-w-4xl items-center justify-between px-4 py-2 sm:px-8">
         <motion.button
           whileTap={{ scale: 0.9 }}
           transition={SPRING_BOUNCY}
           onClick={() => router.back()}
           aria-label="Go back"
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm"
+          className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-glass)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-card)] backdrop-blur-xl transition-colors hover:bg-[var(--bg-surface-strong)]"
         >
           <ArrowLeft className="h-[18px] w-[18px]" />
         </motion.button>
-
-        <span className="max-w-[55%] truncate text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-          {room.propertyName}
-        </span>
 
         <motion.button
           whileTap={{ scale: 0.82 }}
           transition={SPRING_BOUNCY}
           onClick={() => toggleFavorite(room.id)}
           aria-label="Toggle favorite"
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-sm"
+          className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-glass)] bg-[var(--bg-surface)] shadow-[var(--shadow-card)] backdrop-blur-xl transition-colors hover:bg-[var(--bg-surface-strong)]"
         >
           <Heart
             className={cn(

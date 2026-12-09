@@ -110,20 +110,20 @@ export default function CheckoutPage() {
 
   return (
     <div className="min-h-screen pb-16">
-      {/* Top Bar */}
-      <div className="sticky top-0 z-30 flex items-center justify-between bg-[var(--bg-canvas)]/85 px-4 py-4 backdrop-blur-xl sm:px-8">
+      {/* Top Floating Controls */}
+      <div className="pointer-events-none sticky top-3 z-30 mx-auto flex max-w-4xl items-center justify-between px-4 py-2 sm:px-8">
         <button
           onClick={() => {
             releaseHold();
             router.back();
           }}
           aria-label="Go back"
-          className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+          className="pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-glass)] bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-card)] backdrop-blur-xl transition-colors hover:bg-[var(--bg-surface-strong)]"
         >
           <ArrowLeft className="h-[18px] w-[18px]" />
         </button>
 
-        <div className="inline-flex items-center gap-2 rounded-full bg-amber-500/15 px-3.5 py-1.5 text-xs font-bold text-amber-600 dark:text-amber-400">
+        <div className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-500/25 bg-[var(--bg-surface-strong)] px-3.5 py-1.5 text-xs font-bold text-amber-600 shadow-[var(--shadow-card)] backdrop-blur-xl dark:text-amber-400">
           <Clock className="h-3.5 w-3.5" />
           <span className="tabular-nums">
             Hold expires in {String(mins).padStart(2, "0")}:
