@@ -1,0 +1,172 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Property {
+  id                  String     @id
+  name                String
+  location            String
+  country             String
+  region              String
+  timezone            String     @default("UTC")
+  currency            String     @default("USD")
+  checkInTime         String
+  checkOutTime        String
+  taxRate             Float
+  cityFeePerNightMinor Int
+  roomTypes           RoomType[]
+  createdAt           DateTime   @default(now())
+}
+
+model RoomType {
+  id                  String           @id
+  slug                String           @unique
+  propertyId          String
+  property            Property         @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  name                String
+  category            String
+  climateOptionsJson  String
+  nonAcDiscountMinor  Int
+  baseNightlyMinor    Int
+  maxAdults           Int
+  maxChildren         Int
+  sizeSqm             Int
+  bedConfig           String
+  totalAllotment      Int
+  description         String
+  heroImage           String
+  galleryJson         String
+  amenitiesJson       String
+  highlightsJson      String
+  itineraryJson       String
+  dailyInventory      DailyInventory[]
+  holds               InventoryHold[]
+  reservations        Reservation[]
+}
+
+model RatePlan {
+  id                 String          @id
+  code               String          @unique
+  name               String
+  tagline            String
+  priceMultiplier    Float
+  isRefundable       Boolean
+  cancellationPolicy String
+  mealPlan           String
+  paymentTiming      String
+  holds              InventoryHold[]
+  reservations       Reservation[]
+}
+
+model DailyInventory {
+  id             String   @id @default(cuid())
+  roomTypeId     String
+  roomType       RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+  stayDate       String   // YYYY-MM-DD in property local calendar
+  totalAllotment Int
+  bookedCount    Int      @default(0)
+  heldCount      Int      @default(0)
+  stopSell       Boolean  @default(false)
+  updatedAt      DateTime @updatedAt
+
+  @@unique([roomTypeId, stayDate])
+  @@index([stayDate])
+}
+
+model InventoryHold {
+  id         String   @id @default(cuid())
+  holdId     String   @unique
+  roomTypeId String
+  roomType   RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+  ratePlanId String
+  ratePlan   RatePlan @relation(fields: [ratePlanId], references: [id])
+  checkIn    String
+  checkOut   String
+  adults     Int
+  children   Int
+  climate    String   // AC | NON_AC
+  quantity   Int      @default(1)
+  totalMinor Int
+  expiresAt  DateTime
+  status     String   @default("ACTIVE") // ACTIVE | CONVERTED | EXPIRED | RELEASED
+  createdAt  DateTime @default(now())
+
+  @@index([roomTypeId, status, expiresAt])
+}
+
+model Reservation {
+  id                String             @id @default(cuid())
+  confirmationCode  String             @unique
+  idempotencyKey    String             @unique
+  roomTypeId        String
+  roomType          RoomType           @relation(fields: [roomTypeId], references: [id])
+  ratePlanId        String
+  ratePlan          RatePlan           @relation(fields: [ratePlanId], references: [id])
+  checkIn           String
+  checkOut          String
+  nights            Int
+  adults            Int
+  children          Int
+  climate           String             // AC | NON_AC
+  guestName         String
+  guestEmail        String
+  specialRequests   String             @default("")
+  status            String             @default("CONFIRMED") // PENDING_PAYMENT | CONFIRMED | CANCELLED
+  roomSubtotalMinor Int
+  taxesMinor        Int
+  cityFeesMinor     Int
+  totalMinor        Int
+  currency          String             @default("USD")
+  pmsReservationId  String
+  pmsSyncStatus     String             @default("SYNCED") // SYNCED | PENDING | FAILED
+  nightlyBreakdowns NightlyBreakdown[]
+  payments          Payment[]
+  pmsSyncLogs       PmsSyncLog[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+}
+
+model NightlyBreakdown {
+  id                     String      @id @default(cuid())
+  reservationId          String
+  reservation            Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  stayDate               String
+  baseRateMinor          Int
+  climateAdjustmentMinor Int
+  taxMinor               Int
+  cityFeeMinor           Int
+}
+
+model Payment {
+  id              String      @id @default(cuid())
+  reservationId   String
+  reservation     Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  provider        String      @default("stripe_sandbox")
+  paymentIntentId String      @unique
+  status          String      // AUTHORIZED | CAPTURED | REFUNDED
+  amountMinor     Int
+  currency        String      @default("USD")
+  cardBrand       String
+  cardLast4       String
+  webhookEventId  String?     @unique
+  createdAt       DateTime    @default(now())
+}
+
+model PmsSyncLog {
+  id            String       @id @default(cuid())
+  reservationId String?
+  reservation   Reservation? @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  roomTypeId    String?
+  direction     String       // OUTBOUND | INBOUND
+  action        String       // CREATE_BOOKING | CANCEL_BOOKING | ARI_UPDATE
+  status        String       // SYNCED | RETRYING | FAILED
+  payloadJson   String
+  responseJson  String?
+  attempts      Int          @default(1)
+  createdAt     DateTime     @default(now())
+}
