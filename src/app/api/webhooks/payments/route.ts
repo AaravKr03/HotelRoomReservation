@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  BookingConfirmationError,
   confirmBookingTransaction,
   verifyWebhookSignature,
 } from "@/lib/bookingEngine";
@@ -77,6 +78,8 @@ export async function POST(request: NextRequest) {
     if (customParsed.success) {
       const reservation = await confirmBookingTransaction({
         ...customParsed.data,
+        requireHold: Boolean(customParsed.data.holdId),
+        caller: { trustedWebhook: true },
         webhookEventId: customParsed.data.eventId,
       });
       return NextResponse.json({ received: true, reservation }, { status: 201 });
@@ -89,6 +92,8 @@ export async function POST(request: NextRequest) {
         const reservation = await confirmBookingTransaction({
           idempotencyKey: meta.holdId || stripeParsed.data.data.object.id,
           holdId: meta.holdId,
+          requireHold: Boolean(meta.holdId),
+          caller: { trustedWebhook: true },
           roomId: meta.roomId,
           ratePlanId: meta.ratePlanId,
           checkIn: meta.checkIn,
@@ -109,6 +114,9 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ error: "Unsupported webhook payload" }, { status: 400 });
   } catch (err) {
+    if (err instanceof BookingConfirmationError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
+    }
     const message = err instanceof Error ? err.message : "Webhook processing failed";
     return NextResponse.json({ error: message }, { status: 409 });
   }

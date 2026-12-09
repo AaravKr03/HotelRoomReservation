@@ -385,18 +385,70 @@ export function verifyIntentToken(
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+export type BookingConfirmationErrorCode =
+  | "HOLD_NOT_FOUND"
+  | "HOLD_FORBIDDEN"
+  | "HOLD_EXPIRED"
+  | "HOLD_ALREADY_USED"
+  | "HOLD_PARAM_MISMATCH"
+  | "INVALID_BOOKING";
+
+export class BookingConfirmationError extends Error {
+  readonly code: BookingConfirmationErrorCode;
+  readonly statusCode: number;
+
+  constructor(code: BookingConfirmationErrorCode, message: string, statusCode = 409) {
+    super(message);
+    this.name = "BookingConfirmationError";
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
+
+export interface HoldCallerContext {
+  guestUserId?: string;
+  ownerToken?: string;
+  trustedWebhook?: boolean;
+}
+
+export function assertHoldOwnership(
+  record: { guestUserId?: string | null; ownerToken?: string | null },
+  caller?: HoldCallerContext
+): void {
+  if (caller?.trustedWebhook) return;
+  const hasOwner = Boolean(record.guestUserId || record.ownerToken);
+  if (!hasOwner) return;
+
+  const userMatch = Boolean(
+    caller?.guestUserId && record.guestUserId && caller.guestUserId === record.guestUserId
+  );
+  const tokenMatch = Boolean(
+    caller?.ownerToken && record.ownerToken && caller.ownerToken === record.ownerToken
+  );
+
+  if (!userMatch && !tokenMatch) {
+    throw new BookingConfirmationError(
+      "HOLD_FORBIDDEN",
+      "Not authorized to access or confirm this inventory hold",
+      403
+    );
+  }
+}
+
 export async function confirmBookingTransaction(input: {
   idempotencyKey: string;
   holdId?: string;
+  requireHold?: boolean;
+  caller?: HoldCallerContext;
   guestUserId?: string;
   ownerToken?: string;
-  roomId: string;
-  ratePlanId: string;
-  checkIn: string;
-  checkOut: string;
-  adults: number;
-  children: number;
-  climate: ClimateChoice;
+  roomId?: string;
+  ratePlanId?: string;
+  checkIn?: string;
+  checkOut?: string;
+  adults?: number;
+  children?: number;
+  climate?: ClimateChoice;
   guestName: string;
   guestEmail: string;
   specialRequests?: string;
@@ -408,73 +460,161 @@ export async function confirmBookingTransaction(input: {
 }) {
   await ensureDatabaseSeeded();
 
-  const existing = await prisma.reservation.findUnique({
-    where: { idempotencyKey: input.idempotencyKey },
-    include: { roomType: { include: { property: true } }, ratePlan: true, payments: true },
-  });
-  if (existing) {
-    return formatReservationRecord(existing);
-  }
-
-  if (input.webhookEventId) {
-    const existingPayment = await prisma.payment.findUnique({
-      where: { webhookEventId: input.webhookEventId },
-      include: {
-        reservation: {
-          include: {
-            roomType: { include: { property: true } },
-            ratePlan: true,
-            payments: true,
-          },
-        },
-      },
-    });
-    if (existingPayment) {
-      return formatReservationRecord(existingPayment.reservation);
-    }
-  }
-
-  const room = HOTEL_ROOMS.find((r) => r.id === input.roomId);
-  if (!room) {
-    throw new Error("Room type not found");
-  }
-  if (input.adults + input.children > room.maxAdults + room.maxChildren) {
-    throw new Error("Guest count exceeds suite capacity");
-  }
-  const dateValidation = validateStayDates(input.checkIn, input.checkOut);
-  if (!dateValidation.ok) {
-    throw new Error(dateValidation.error);
-  }
-  const dates = dateValidation.dates;
-
-  const ratePlan =
-    room.ratePlans.find((p) => p.id === input.ratePlanId) ?? room.ratePlans[0];
-  const breakdown = calculatePriceBreakdown(
-    room,
-    ratePlan,
-    input.checkIn,
-    input.checkOut,
-    1,
-    input.climate
-  );
+  const caller: HoldCallerContext = input.caller ?? {
+    guestUserId: input.guestUserId,
+    ownerToken: input.ownerToken,
+  };
+  const requireHold = input.requireHold ?? true;
 
   const created = await prisma.$transaction(async (tx) => {
-    await sweepExpiredHoldsTx(tx);
-    await ensureInventoryRowsTx(tx, room.id, dates, room.totalAllotment);
+    // 1. In-transaction idempotency & webhook replay checks
+    const existing = await tx.reservation.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      include: { roomType: { include: { property: true } }, ratePlan: true, payments: true },
+    });
+    if (existing) {
+      assertHoldOwnership(existing, caller);
+      return existing;
+    }
 
+    if (input.webhookEventId) {
+      const existingPayment = await tx.payment.findUnique({
+        where: { webhookEventId: input.webhookEventId },
+        include: {
+          reservation: {
+            include: {
+              roomType: { include: { property: true } },
+              ratePlan: true,
+              payments: true,
+            },
+          },
+        },
+      });
+      if (existingPayment) {
+        assertHoldOwnership(existingPayment.reservation, caller);
+        return existingPayment.reservation;
+      }
+    }
+
+    await sweepExpiredHoldsTx(tx);
+    const now = new Date();
+
+    let canonicalRoomId = input.roomId ?? "";
+    let canonicalRatePlanId = input.ratePlanId ?? "";
+    let canonicalCheckIn = input.checkIn ?? "";
+    let canonicalCheckOut = input.checkOut ?? "";
+    let canonicalAdults = input.adults ?? 2;
+    let canonicalChildren = input.children ?? 0;
+    let canonicalClimate: ClimateChoice = input.climate ?? "AC";
+    let canonicalGuestUserId: string | null = caller.guestUserId ?? input.guestUserId ?? null;
+    let canonicalOwnerToken: string = caller.ownerToken ?? input.ownerToken ?? "";
     let convertedHold = false;
-    if (input.holdId) {
+
+    // 2-5. Retrieve hold inside tx, verify ownership + active/unexpired + consistency, transition ACTIVE -> CONVERTED
+    if (input.holdId || requireHold) {
+      if (!input.holdId) {
+        throw new BookingConfirmationError(
+          "HOLD_NOT_FOUND",
+          "An active inventory hold is required to confirm booking",
+          409
+        );
+      }
+
       const hold = await tx.inventoryHold.findUnique({
         where: { holdId: input.holdId },
       });
-      if (hold && hold.status === "ACTIVE") {
-        convertedHold = true;
-        await tx.inventoryHold.update({
-          where: { id: hold.id },
-          data: { status: "CONVERTED" },
-        });
+      if (!hold) {
+        throw new BookingConfirmationError(
+          "HOLD_NOT_FOUND",
+          "Room hold has expired or is invalid",
+          409
+        );
       }
+
+      assertHoldOwnership(hold, caller);
+
+      if (hold.status !== "ACTIVE" || hold.expiresAt <= now) {
+        throw new BookingConfirmationError(
+          "HOLD_EXPIRED",
+          "Inventory hold expired or is no longer active",
+          409
+        );
+      }
+
+      if (
+        (input.roomId !== undefined && input.roomId !== hold.roomTypeId) ||
+        (input.ratePlanId !== undefined && input.ratePlanId !== hold.ratePlanId) ||
+        (input.checkIn !== undefined && input.checkIn !== hold.checkIn) ||
+        (input.checkOut !== undefined && input.checkOut !== hold.checkOut) ||
+        (input.adults !== undefined && input.adults !== hold.adults) ||
+        (input.children !== undefined && input.children !== hold.children) ||
+        (input.climate !== undefined && input.climate !== hold.climate)
+      ) {
+        throw new BookingConfirmationError(
+          "HOLD_PARAM_MISMATCH",
+          "Booking details do not match locked inventory hold",
+          409
+        );
+      }
+
+      // Derive booking details strictly from stored hold
+      canonicalRoomId = hold.roomTypeId;
+      canonicalRatePlanId = hold.ratePlanId;
+      canonicalCheckIn = hold.checkIn;
+      canonicalCheckOut = hold.checkOut;
+      canonicalAdults = hold.adults;
+      canonicalChildren = hold.children;
+      canonicalClimate = hold.climate as ClimateChoice;
+      canonicalGuestUserId = hold.guestUserId ?? caller.guestUserId ?? null;
+      canonicalOwnerToken = hold.ownerToken || caller.ownerToken || "";
+
+      const transitioned = await tx.inventoryHold.updateMany({
+        where: {
+          id: hold.id,
+          status: "ACTIVE",
+          expiresAt: { gt: now },
+        },
+        data: { status: "CONVERTED" },
+      });
+      if (transitioned.count !== 1) {
+        throw new BookingConfirmationError(
+          "HOLD_ALREADY_USED",
+          "Inventory hold was already converted or expired",
+          409
+        );
+      }
+      convertedHold = true;
     }
+
+    const room = HOTEL_ROOMS.find((r) => r.id === canonicalRoomId);
+    if (!room) {
+      throw new BookingConfirmationError("INVALID_BOOKING", "Room type not found", 404);
+    }
+    if (canonicalAdults + canonicalChildren > room.maxAdults + room.maxChildren) {
+      throw new BookingConfirmationError(
+        "INVALID_BOOKING",
+        "Guest count exceeds suite capacity",
+        400
+      );
+    }
+    const dateValidation = validateStayDates(canonicalCheckIn, canonicalCheckOut);
+    if (!dateValidation.ok) {
+      throw new BookingConfirmationError("INVALID_BOOKING", dateValidation.error, 400);
+    }
+    const dates = dateValidation.dates;
+
+    const ratePlan =
+      room.ratePlans.find((p) => p.id === canonicalRatePlanId) ?? room.ratePlans[0];
+    const breakdown = calculatePriceBreakdown(
+      room,
+      ratePlan,
+      canonicalCheckIn,
+      canonicalCheckOut,
+      1,
+      canonicalClimate
+    );
+
+    await ensureInventoryRowsTx(tx, room.id, dates, room.totalAllotment);
 
     const rows = await tx.dailyInventory.findMany({
       where: { roomTypeId: room.id, stayDate: { in: dates } },
@@ -495,12 +635,20 @@ export async function confirmBookingTransaction(input: {
           },
         });
         if (updated.count !== 1) {
-          throw new Error(`Concurrent inventory update on ${row.stayDate}`);
+          throw new BookingConfirmationError(
+            "HOLD_ALREADY_USED",
+            `Concurrent inventory update on ${row.stayDate}`,
+            409
+          );
         }
       } else {
         const open = row.totalAllotment - row.bookedCount - row.heldCount;
         if (row.stopSell || open < 1) {
-          throw new Error(`No inventory available on ${row.stayDate}`);
+          throw new BookingConfirmationError(
+            "HOLD_EXPIRED",
+            `No inventory available on ${row.stayDate}`,
+            409
+          );
         }
         const updated = await tx.dailyInventory.updateMany({
           where: {
@@ -512,7 +660,11 @@ export async function confirmBookingTransaction(input: {
           data: { bookedCount: { increment: 1 } },
         });
         if (updated.count !== 1) {
-          throw new Error(`Concurrent inventory update on ${row.stayDate}`);
+          throw new BookingConfirmationError(
+            "HOLD_ALREADY_USED",
+            `Concurrent inventory update on ${row.stayDate}`,
+            409
+          );
         }
       }
     }
@@ -526,15 +678,15 @@ export async function confirmBookingTransaction(input: {
       data: {
         confirmationCode,
         idempotencyKey: input.idempotencyKey,
-        guestUserId: input.guestUserId ?? null,
-        ownerToken: input.ownerToken ?? "",
+        guestUserId: canonicalGuestUserId,
+        ownerToken: canonicalOwnerToken,
         roomTypeId: room.id,
         ratePlanId: ratePlan.id,
-        checkIn: input.checkIn,
-        checkOut: input.checkOut,
+        checkIn: canonicalCheckIn,
+        checkOut: canonicalCheckOut,
         nights: breakdown.nights,
-        adults: input.adults,
-        children: input.children,
+        adults: canonicalAdults,
+        children: canonicalChildren,
         climate: breakdown.climate,
         guestName: input.guestName,
         guestEmail: input.guestEmail,
@@ -567,10 +719,10 @@ export async function confirmBookingTransaction(input: {
             payloadJson: JSON.stringify({
               confirmationCode,
               roomTypeId: room.id,
-              checkIn: input.checkIn,
-              checkOut: input.checkOut,
+              checkIn: canonicalCheckIn,
+              checkOut: canonicalCheckOut,
               climate: breakdown.climate,
-              guests: { adults: input.adults, children: input.children },
+              guests: { adults: canonicalAdults, children: canonicalChildren },
             }),
             responseJson: JSON.stringify({ pmsReservationId, accepted: true }),
           },

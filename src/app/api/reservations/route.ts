@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { HOTEL_ROOMS } from "@/data/hotels";
-import { calculatePriceBreakdown } from "@/lib/pricing";
+import { calculatePriceBreakdown, type ClimateChoice } from "@/lib/pricing";
 import {
+  assertHoldOwnership,
+  BookingConfirmationError,
   confirmBookingTransaction,
   getActiveHold,
   listReservationsForGuest,
@@ -73,25 +75,41 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const room = HOTEL_ROOMS.find((r) => r.id === parsed.data.roomId);
+    const session = readGuestSession(request);
+    const ownerToken = readOwnerToken(request);
+    const caller = {
+      guestUserId: session?.userId,
+      ownerToken: ownerToken ?? undefined,
+    };
+
+    const hold = await getActiveHold(parsed.data.holdId);
+    if (!hold) {
+      return NextResponse.json(
+        { error: "Inventory hold has expired or is invalid", code: "HOLD_NOT_FOUND" },
+        { status: 409 }
+      );
+    }
+    assertHoldOwnership(hold, caller);
+
+    const room = HOTEL_ROOMS.find((r) => r.id === hold.roomTypeId);
     if (!room) {
       return NextResponse.json({ error: "Room not found" }, { status: 404 });
     }
     const plan =
-      room.ratePlans.find((p) => p.id === parsed.data.ratePlanId) ?? room.ratePlans[0];
+      room.ratePlans.find((p) => p.id === hold.ratePlanId) ?? room.ratePlans[0];
     const breakdown = calculatePriceBreakdown(
       room,
       plan,
-      parsed.data.checkIn,
-      parsed.data.checkOut,
+      hold.checkIn,
+      hold.checkOut,
       1,
-      parsed.data.climate
+      hold.climate as ClimateChoice
     );
 
     if (
       !verifyIntentToken(
         {
-          holdId: parsed.data.holdId,
+          holdId: hold.holdId,
           paymentIntentId: parsed.data.paymentIntentId,
           amountMinor: breakdown.totalMinor,
         },
@@ -104,28 +122,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const hold = await getActiveHold(parsed.data.holdId);
-    const session = readGuestSession(request);
-    const ownerToken = readOwnerToken(request);
-    if (hold) {
-      const userOwns = Boolean(
-        session?.userId && hold.guestUserId && hold.guestUserId === session.userId
-      );
-      const tokenOwns = Boolean(
-        ownerToken && hold.ownerToken && hold.ownerToken === ownerToken
-      );
-      if ((hold.guestUserId || hold.ownerToken) && !userOwns && !tokenOwns) {
-        return NextResponse.json(
-          { error: "Not authorized to convert this inventory hold" },
-          { status: 403 }
-        );
-      }
-    }
-
     const record = await confirmBookingTransaction({
       ...parsed.data,
-      guestUserId: session?.userId ?? hold?.guestUserId ?? undefined,
-      ownerToken: ownerToken ?? (hold?.ownerToken || undefined),
+      holdId: hold.holdId,
+      requireHold: true,
+      caller,
       idempotencyKey,
       cardBrand: parsed.data.paymentBrand,
       cardLast4: parsed.data.paymentLast4,
@@ -135,6 +136,9 @@ export async function POST(request: NextRequest) {
     attachAuthorizedBookingCookie(request, response, record.confirmationCode);
     return response;
   } catch (err) {
+    if (err instanceof BookingConfirmationError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
+    }
     const msg = err instanceof Error ? err.message : "Failed to confirm booking";
     return NextResponse.json({ error: msg }, { status: 409 });
   }

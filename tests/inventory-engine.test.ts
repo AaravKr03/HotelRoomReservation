@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { HOTEL_ROOMS } from "@/data/hotels";
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import {
+  BookingConfirmationError,
   cancelReservationByCode,
   confirmBookingTransaction,
   createAtomicHold,
@@ -137,6 +138,22 @@ function createInMemoryPrismaHarness(allotmentOverride?: number) {
         if (!row) throw new Error("Hold not found");
         Object.assign(row, args.data);
         return row;
+      },
+      async updateMany(args: {
+        where: { id: string; status?: string; expiresAt?: { gt: Date } };
+        data: Record<string, unknown>;
+      }) {
+        const row = holds.find((h) => h.id === args.where.id);
+        if (!row) return { count: 0 };
+        if (args.where.status && row.status !== args.where.status) return { count: 0 };
+        if (
+          args.where.expiresAt?.gt &&
+          (row.expiresAt as Date).getTime() <= args.where.expiresAt.gt.getTime()
+        ) {
+          return { count: 0 };
+        }
+        Object.assign(row, args.data);
+        return { count: 1 };
       },
     },
     reservation: {
@@ -430,5 +447,138 @@ describe("Atomic inventory concurrency, booking, idempotency & cancellation", ()
     assert.ok(harness.state.dailyInventory.every((r) => r.bookedCount === 0));
     assert.equal(harness.state.payments[0].status, "REFUNDED");
     assert.ok(harness.state.pmsSyncLogs.some((l) => l.action === "CANCEL_BOOKING"));
+  });
+
+  it("enforces hold ownership, active expiry, canonical derivation & conditional ACTIVE->CONVERTED transition inside transaction", async () => {
+    const harness = createInMemoryPrismaHarness(3);
+    overrideProp(prisma, "roomType", { count: async () => HOTEL_ROOMS.length });
+    overrideProp(prisma, "reservation", harness.txClient.reservation);
+    overrideProp(prisma, "payment", harness.txClient.payment);
+
+    let txLock = Promise.resolve();
+    overrideProp(prisma, "$transaction", async (fn: (tx: unknown) => Promise<unknown>) => {
+      const prev = txLock;
+      let release!: () => void;
+      txLock = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await prev;
+      try {
+        return await fn(harness.txClient);
+      } finally {
+        release();
+      }
+    });
+
+    const d1 = futureIso(35);
+    const d2 = futureIso(37);
+    const holdRes = await createAtomicHold({
+      roomId: HOTEL_ROOMS[0].id,
+      ratePlanId: "flex",
+      checkIn: d1,
+      checkOut: d2,
+      adults: 2,
+      children: 0,
+      climate: "AC",
+      guestUserId: "owner_A",
+      ownerToken: "own_A",
+    });
+    assert.equal(holdRes.ok, true);
+    if (!holdRes.ok) return;
+
+    // 1. Cross-user ownership theft inside confirmation tx must throw 403 and keep hold ACTIVE
+    await assert.rejects(
+      () =>
+        confirmBookingTransaction({
+          idempotencyKey: "steal_attempt_1",
+          holdId: holdRes.hold.holdId,
+          caller: { guestUserId: "attacker_B", ownerToken: "own_B" },
+          guestName: "Attacker",
+          guestEmail: "attacker@example.com",
+        }),
+      (err: unknown) =>
+        err instanceof BookingConfirmationError &&
+        err.code === "HOLD_FORBIDDEN" &&
+        err.statusCode === 403
+    );
+    assert.equal(harness.state.holds[0].status, "ACTIVE");
+    assert.equal(harness.state.reservations.length, 0);
+
+    // 2. Parameter mismatch (e.g., substituting roomId or dates) must fail with HOLD_PARAM_MISMATCH
+    await assert.rejects(
+      () =>
+        confirmBookingTransaction({
+          idempotencyKey: "tamper_attempt_1",
+          holdId: holdRes.hold.holdId,
+          caller: { guestUserId: "owner_A", ownerToken: "own_A" },
+          roomId: HOTEL_ROOMS[2].id, // different room
+          checkIn: d1,
+          checkOut: d2,
+          guestName: "Alice",
+          guestEmail: "alice@example.com",
+        }),
+      (err: unknown) =>
+        err instanceof BookingConfirmationError &&
+        err.code === "HOLD_PARAM_MISMATCH" &&
+        err.statusCode === 409
+    );
+
+    // 3. Parallel double-confirm with distinct idempotency keys allows only one conversion
+    const [c1, c2] = await Promise.allSettled([
+      confirmBookingTransaction({
+        idempotencyKey: "idem_race_1",
+        holdId: holdRes.hold.holdId,
+        caller: { guestUserId: "owner_A", ownerToken: "own_A" },
+        guestName: "Alice",
+        guestEmail: "alice@example.com",
+      }),
+      confirmBookingTransaction({
+        idempotencyKey: "idem_race_2",
+        holdId: holdRes.hold.holdId,
+        caller: { guestUserId: "owner_A", ownerToken: "own_A" },
+        guestName: "Alice",
+        guestEmail: "alice@example.com",
+      }),
+    ]);
+
+    const fulfilled = [c1, c2].filter((r) => r.status === "fulfilled");
+    const rejected = [c1, c2].filter((r) => r.status === "rejected");
+    assert.equal(fulfilled.length, 1, "Only one concurrent confirmation may convert the hold");
+    assert.equal(rejected.length, 1);
+    assert.equal(harness.state.reservations.length, 1);
+    assert.equal(fulfilled[0].value.roomId, HOTEL_ROOMS[0].id);
+    assert.equal(fulfilled[0].value.checkIn, d1);
+    assert.equal(fulfilled[0].value.checkOut, d2);
+
+    // 4. Expired hold must throw 409 and never fall back to creating a walk-in reservation
+    const expiredHold = await createAtomicHold({
+      roomId: HOTEL_ROOMS[0].id,
+      ratePlanId: "flex",
+      checkIn: futureIso(40),
+      checkOut: futureIso(42),
+      adults: 1,
+      children: 0,
+      climate: "AC",
+      guestUserId: "owner_A",
+    });
+    assert.equal(expiredHold.ok, true);
+    if (!expiredHold.ok) return;
+    harness.state.holds[1].expiresAt = new Date(Date.now() - 5000);
+
+    await assert.rejects(
+      () =>
+        confirmBookingTransaction({
+          idempotencyKey: "expired_attempt_1",
+          holdId: expiredHold.hold.holdId,
+          caller: { guestUserId: "owner_A" },
+          guestName: "Alice",
+          guestEmail: "alice@example.com",
+        }),
+      (err: unknown) =>
+        err instanceof BookingConfirmationError &&
+        err.statusCode === 409 &&
+        (err.code === "HOLD_EXPIRED" || err.code === "HOLD_NOT_FOUND")
+    );
+    assert.equal(harness.state.reservations.length, 1, "Expired hold must not create a walk-in booking");
   });
 });

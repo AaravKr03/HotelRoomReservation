@@ -2,8 +2,14 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { HOTEL_ROOMS } from "@/data/hotels";
-import { calculatePriceBreakdown } from "@/lib/pricing";
-import { getActiveHold, signIntentToken, validateStayDates } from "@/lib/bookingEngine";
+import { calculatePriceBreakdown, type ClimateChoice } from "@/lib/pricing";
+import {
+  assertHoldOwnership,
+  BookingConfirmationError,
+  getActiveHold,
+  signIntentToken,
+  validateStayDates,
+} from "@/lib/bookingEngine";
 import { readGuestSession, readOwnerToken } from "@/lib/guestSession";
 import { checkRateLimit, getClientIdentifier, verifySameOrigin } from "@/lib/security";
 import { createStripePaymentIntent, isStripeConfigured } from "@/lib/stripeServer";
@@ -38,18 +44,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Invalid payment intent request" }, { status: 400 });
     }
 
-    const dateCheck = validateStayDates(parsed.data.checkIn, parsed.data.checkOut);
-    if (!dateCheck.ok) {
-      return NextResponse.json({ error: dateCheck.error }, { status: 400 });
-    }
-
-    const room = HOTEL_ROOMS.find((r) => r.id === parsed.data.roomId);
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    }
-
     const activeHold = await getActiveHold(parsed.data.holdId);
-    if (!activeHold || activeHold.status !== "ACTIVE") {
+    if (!activeHold || activeHold.status !== "ACTIVE" || activeHold.expiresAt <= new Date()) {
       return NextResponse.json(
         { error: "Room hold has expired or is invalid. Please re-select your suite." },
         { status: 409 }
@@ -58,28 +54,45 @@ export async function POST(request: NextRequest) {
 
     const session = readGuestSession(request);
     const ownerToken = readOwnerToken(request);
-    const userOwns = Boolean(
-      session?.userId && activeHold.guestUserId && activeHold.guestUserId === session.userId
-    );
-    const tokenOwns = Boolean(
-      ownerToken && activeHold.ownerToken && activeHold.ownerToken === ownerToken
-    );
-    if ((activeHold.guestUserId || activeHold.ownerToken) && !userOwns && !tokenOwns) {
+    assertHoldOwnership(activeHold, {
+      guestUserId: session?.userId,
+      ownerToken: ownerToken ?? undefined,
+    });
+
+    if (
+      parsed.data.roomId !== activeHold.roomTypeId ||
+      parsed.data.ratePlanId !== activeHold.ratePlanId ||
+      parsed.data.checkIn !== activeHold.checkIn ||
+      parsed.data.checkOut !== activeHold.checkOut ||
+      parsed.data.adults !== activeHold.adults ||
+      parsed.data.children !== activeHold.children ||
+      parsed.data.climate !== activeHold.climate
+    ) {
       return NextResponse.json(
-        { error: "Not authorized to initiate payment for this hold" },
-        { status: 403 }
+        { error: "Payment request details do not match locked inventory hold" },
+        { status: 409 }
       );
     }
 
+    const dateCheck = validateStayDates(activeHold.checkIn, activeHold.checkOut);
+    if (!dateCheck.ok) {
+      return NextResponse.json({ error: dateCheck.error }, { status: 400 });
+    }
+
+    const room = HOTEL_ROOMS.find((r) => r.id === activeHold.roomTypeId);
+    if (!room) {
+      return NextResponse.json({ error: "Room not found" }, { status: 404 });
+    }
+
     const plan =
-      room.ratePlans.find((p) => p.id === parsed.data.ratePlanId) ?? room.ratePlans[0];
+      room.ratePlans.find((p) => p.id === activeHold.ratePlanId) ?? room.ratePlans[0];
     const breakdown = calculatePriceBreakdown(
       room,
       plan,
-      parsed.data.checkIn,
-      parsed.data.checkOut,
+      activeHold.checkIn,
+      activeHold.checkOut,
       1,
-      parsed.data.climate
+      activeHold.climate as ClimateChoice
     );
 
     const stripeEnabled =
@@ -96,7 +109,7 @@ export async function POST(request: NextRequest) {
         holdId: activeHold.holdId,
         roomId: room.id,
         ratePlanId: plan.id,
-        description: `Avelo Stays: ${room.name} (${parsed.data.checkIn} to ${parsed.data.checkOut})`,
+        description: `Avelo Stays: ${room.name} (${activeHold.checkIn} to ${activeHold.checkOut})`,
       });
       paymentIntentId = pi.paymentIntentId;
       clientSecret = pi.clientSecret;
@@ -121,6 +134,9 @@ export async function POST(request: NextRequest) {
       currency: "USD",
     });
   } catch (err) {
+    if (err instanceof BookingConfirmationError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
+    }
     const message = err instanceof Error ? err.message : "Malformed JSON body";
     return NextResponse.json({ error: message }, { status: 400 });
   }

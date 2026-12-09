@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { HOTEL_ROOMS } from "@/data/hotels";
-import { calculatePriceBreakdown } from "@/lib/pricing";
+import { calculatePriceBreakdown, type ClimateChoice } from "@/lib/pricing";
 import {
+  assertHoldOwnership,
+  BookingConfirmationError,
   confirmBookingTransaction,
   getActiveHold,
   verifyIntentToken,
@@ -64,24 +66,40 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parsed.data;
-    const room = HOTEL_ROOMS.find((r) => r.id === data.roomId);
+    const session = readGuestSession(request);
+    const ownerToken = readOwnerToken(request);
+    const caller = {
+      guestUserId: session?.userId,
+      ownerToken: ownerToken ?? undefined,
+    };
+
+    const hold = await getActiveHold(data.holdId);
+    if (!hold) {
+      return NextResponse.json(
+        { error: "Inventory hold expired before confirmation", code: "HOLD_NOT_FOUND" },
+        { status: 409 }
+      );
+    }
+    assertHoldOwnership(hold, caller);
+
+    const room = HOTEL_ROOMS.find((r) => r.id === hold.roomTypeId);
     if (!room) {
       return NextResponse.json({ error: "Room not found" }, { status: 404 });
     }
     const plan =
-      room.ratePlans.find((p) => p.id === data.ratePlanId) ?? room.ratePlans[0];
+      room.ratePlans.find((p) => p.id === hold.ratePlanId) ?? room.ratePlans[0];
     const breakdown = calculatePriceBreakdown(
       room,
       plan,
-      data.checkIn,
-      data.checkOut,
+      hold.checkIn,
+      hold.checkOut,
       1,
-      data.climate
+      hold.climate as ClimateChoice
     );
 
     const tokenValid = verifyIntentToken(
       {
-        holdId: data.holdId,
+        holdId: hold.holdId,
         paymentIntentId: data.paymentIntentId,
         amountMinor: breakdown.totalMinor,
       },
@@ -94,41 +112,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const hold = await getActiveHold(data.holdId);
-    if (!hold || (hold.status !== "ACTIVE" && hold.status !== "CONVERTED")) {
-      return NextResponse.json(
-        { error: "Inventory hold expired before confirmation" },
-        { status: 409 }
-      );
-    }
-
-    const session = readGuestSession(request);
-    const ownerToken = readOwnerToken(request);
-    const userOwns = Boolean(
-      session?.userId && hold.guestUserId && hold.guestUserId === session.userId
-    );
-    const tokenOwns = Boolean(
-      ownerToken && hold.ownerToken && hold.ownerToken === ownerToken
-    );
-    if ((hold.guestUserId || hold.ownerToken) && !userOwns && !tokenOwns) {
-      return NextResponse.json(
-        { error: "Not authorized to confirm this hold" },
-        { status: 403 }
-      );
-    }
-
     let cardBrand: string = data.cardBrand;
     let cardLast4: string = data.cardLast4;
     let provider: "stripe" | "stripe_sandbox" = "stripe_sandbox";
 
-    if (
-      data.provider === "stripe" &&
-      isStripeConfigured()
-    ) {
+    if (data.provider === "stripe" && isStripeConfigured()) {
       const verified = await verifyStripePaymentIntentSucceeded(
         data.paymentIntentId,
         breakdown.totalMinor,
-        data.holdId
+        hold.holdId
       );
       if (!verified.ok) {
         return NextResponse.json({ error: verified.error }, { status: 402 });
@@ -139,13 +131,13 @@ export async function POST(request: NextRequest) {
     }
 
     const idempotencyKey =
-      request.headers.get("idempotency-key") ?? data.holdId;
+      request.headers.get("idempotency-key") ?? hold.holdId;
 
     const reservation = await confirmBookingTransaction({
       idempotencyKey,
-      holdId: data.holdId,
-      guestUserId: session?.userId ?? hold.guestUserId ?? undefined,
-      ownerToken: ownerToken ?? (hold.ownerToken || undefined),
+      holdId: hold.holdId,
+      requireHold: true,
+      caller,
       roomId: data.roomId,
       ratePlanId: data.ratePlanId,
       checkIn: data.checkIn,
@@ -167,6 +159,9 @@ export async function POST(request: NextRequest) {
     attachAuthorizedBookingCookie(request, response, reservation.confirmationCode);
     return response;
   } catch (err) {
+    if (err instanceof BookingConfirmationError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
+    }
     const msg = err instanceof Error ? err.message : "Payment confirmation failed";
     return NextResponse.json({ error: msg }, { status: 409 });
   }
