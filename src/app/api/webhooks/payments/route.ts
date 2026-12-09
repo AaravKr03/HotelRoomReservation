@@ -21,7 +21,7 @@ const WebhookSchema = z.object({
   guestName: z.string().trim().min(2).max(120),
   guestEmail: z.string().trim().email().max(160),
   specialRequests: z.string().trim().max(500).optional(),
-  provider: z.enum(["upi_gateway", "stripe_sandbox", "stripe"]).optional(),
+  provider: z.enum(["stripe_sandbox", "stripe"]).optional(),
   cardBrand: z.string().max(32).optional(),
   cardLast4: z.string().regex(/^[A-Za-z0-9]{4}$/).optional(),
 });

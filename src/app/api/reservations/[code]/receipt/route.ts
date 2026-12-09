@@ -44,10 +44,9 @@ export async function GET(
     });
   }
 
-  const paymentSummary =
-    reservation.paymentBrand === "UPI"
-      ? `UPI 7004411930@fam • Ref ${escapeHtml(reservation.paymentLast4)}`
-      : `${escapeHtml(reservation.paymentBrand)} •••• ${escapeHtml(reservation.paymentLast4)}`;
+  const paymentSummary = `${escapeHtml(reservation.paymentBrand)} •••• ${escapeHtml(
+    reservation.paymentLast4
+  )}`;
 
   const html = `<!doctype html>
 <html lang="en">

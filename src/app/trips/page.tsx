@@ -327,11 +327,8 @@ export default function TripsItineraryPage() {
                   </div>
                   <div className="flex justify-between border-t border-[var(--border-subtle)] pt-2.5 text-sm font-extrabold">
                     <span>
-                      Total Paid (
-                      {receiptModalRes.paymentBrand === "UPI"
-                        ? `UPI 7004411930@fam • Ref ${receiptModalRes.paymentLast4}`
-                        : `${receiptModalRes.paymentBrand} •••• ${receiptModalRes.paymentLast4}`}
-                      )
+                      Total Paid ({receiptModalRes.paymentBrand} ••••{" "}
+                      {receiptModalRes.paymentLast4})
                     </span>
                     <span className="text-[var(--accent)]">
                       {formatMoney(receiptModalRes.breakdown.totalMinor)}

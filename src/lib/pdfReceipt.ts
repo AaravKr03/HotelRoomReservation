@@ -160,16 +160,16 @@ export async function generateReceiptPdfBuffer(
       .stroke();
 
     y += 18;
-    const paymentLabel =
-      reservation.paymentBrand === "UPI"
-        ? `UPI (7004411930@fam • Ref ${reservation.paymentLast4})`
-        : `${reservation.paymentBrand} •••• ${reservation.paymentLast4}`;
-
     doc
       .fillColor("#1F3B2E")
       .fontSize(13)
       .font("Helvetica-Bold")
-      .text(`Total Paid (${paymentLabel})`, 50, y, { width: 380 })
+      .text(
+        `Total Paid (${reservation.paymentBrand} •••• ${reservation.paymentLast4})`,
+        50,
+        y,
+        { width: 380 }
+      )
       .text(formatMoney(reservation.breakdown.totalMinor), 430, y, {
         align: "right",
         width: 115,

@@ -14,7 +14,6 @@ const IntentSchema = z.object({
   adults: z.number().int().min(1).max(6).default(2),
   children: z.number().int().min(0).max(4).default(0),
   climate: z.enum(["AC", "NON_AC"]).default("AC"),
-  method: z.enum(["UPI", "CARD"]).default("UPI"),
 });
 
 export async function POST(request: NextRequest) {
@@ -62,30 +61,13 @@ export async function POST(request: NextRequest) {
       amountMinor: breakdown.totalMinor,
     });
 
-    const inrAmount = Math.round((breakdown.totalMinor / 100) * 85);
-    const upiId = "7004411930@fam";
-    const upiDeepLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(
-      "Avelo Stays"
-    )}&am=${inrAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
-      `Booking ${activeHold.holdId}`
-    )}`;
-
     return NextResponse.json({
-      provider:
-        parsed.data.method === "UPI"
-          ? "upi_gateway"
-          : process.env.STRIPE_SECRET_KEY
-            ? "stripe"
-            : "stripe_sandbox",
+      provider: process.env.STRIPE_SECRET_KEY ? "stripe" : "stripe_sandbox",
       paymentIntentId,
       clientSecret,
       intentToken,
       amountMinor: breakdown.totalMinor,
-      inrAmount,
       currency: "USD",
-      upiId,
-      qrUrl: "/images/upi-qr.jpg",
-      upiDeepLink,
     });
   } catch {
     return NextResponse.json({ error: "Malformed JSON body" }, { status: 400 });

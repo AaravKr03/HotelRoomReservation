@@ -12,18 +12,11 @@ import {
   ShieldCheck,
   Sparkles,
   CheckCircle2,
-  QrCode,
-  Copy,
-  Check,
-  Smartphone,
 } from "lucide-react";
 import { HOTEL_ROOMS } from "@/data/hotels";
 import { useBooking } from "@/context/BookingContext";
-import { formatMoney, formatShortDate, cn } from "@/lib/utils";
+import { formatMoney, formatShortDate } from "@/lib/utils";
 import { SPRING_BOUNCY, SPRING_SMOOTH } from "@/components/MotionPrimitives";
-
-const UPI_ID = "7004411930@fam";
-const USD_TO_INR = 85;
 
 export default function CheckoutPage() {
   const router = useRouter();
@@ -33,9 +26,6 @@ export default function CheckoutPage() {
   const [guestName, setGuestName] = useState("Bareera Khan");
   const [guestEmail, setGuestEmail] = useState("bareera@example.com");
   const [specialRequests, setSpecialRequests] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<"UPI" | "CARD">("UPI");
-  const [upiUtr, setUpiUtr] = useState("");
-  const [copiedUpi, setCopiedUpi] = useState(false);
 
   const [cardNumber, setCardNumber] = useState("4242 •••• •••• 4242");
   const [expiry, setExpiry] = useState("08/29");
@@ -78,20 +68,6 @@ export default function CheckoutPage() {
   const room = HOTEL_ROOMS.find((r) => r.id === activeHold.roomId) ?? HOTEL_ROOMS[0];
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
-  const inrAmount = Math.round((activeHold.breakdown.totalMinor / 100) * USD_TO_INR);
-  const upiDeepLink = `upi://pay?pa=${encodeURIComponent(UPI_ID)}&pn=${encodeURIComponent(
-    "Avelo Stays"
-  )}&am=${inrAmount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(
-    `Hold ${activeHold.holdId}`
-  )}`;
-
-  const handleCopyUpi = async () => {
-    try {
-      await navigator.clipboard.writeText(UPI_ID);
-      setCopiedUpi(true);
-      setTimeout(() => setCopiedUpi(false), 1800);
-    } catch {}
-  };
 
   const handlePay = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,38 +76,25 @@ export default function CheckoutPage() {
     setErrorMessage("");
     setIsProcessing(true);
     try {
-      if (paymentMethod === "UPI") {
-        setProcessStage(`Verifying UPI payment to ${UPI_ID}...`);
-      } else {
-        setProcessStage("Authorizing card & verifying 3D Secure...");
-      }
+      setProcessStage("Authorizing card & verifying 3D Secure...");
       await new Promise((r) => setTimeout(r, 750));
 
       setProcessStage("Locking room inventory & syncing Hotel PMS...");
       await new Promise((r) => setTimeout(r, 650));
 
       const digits = cardNumber.replace(/\D/g, "");
-      const cleanUtr = upiUtr.trim();
-      const last4 =
-        paymentMethod === "UPI"
-          ? cleanUtr.length >= 4
-            ? cleanUtr.slice(-4)
-            : "1930"
-          : digits.slice(-4) || "4242";
+      const last4 = (digits.slice(-4) || "4242").padStart(4, "0").slice(-4);
 
       const record = await confirmReservation({
         guestName,
         guestEmail,
         specialRequests,
-        paymentMethod,
-        upiUtr: cleanUtr.replace(/[^A-Za-z0-9]/g, ""),
-        cardLast4: last4.replace(/\D/g, "").padStart(4, "0").slice(-4),
-        cardBrand:
-          paymentMethod === "UPI"
-            ? "UPI"
-            : digits.startsWith("5")
-              ? "Mastercard"
-              : "Visa",
+        cardLast4: last4,
+        cardBrand: digits.startsWith("5")
+          ? "Mastercard"
+          : digits.startsWith("3")
+            ? "Amex"
+            : "Visa",
       });
 
       setProcessStage("Generating official tax receipt PDF...");
@@ -226,7 +189,7 @@ export default function CheckoutPage() {
             </div>
           </motion.div>
 
-          {/* Temporary Payment Gateway Card (UPI QR + Sandbox Card) */}
+          {/* Payment Method Card */}
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
@@ -235,178 +198,60 @@ export default function CheckoutPage() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <QrCode className="h-5 w-5 text-[var(--accent)]" />
-                <h2 className="text-lg font-extrabold">Avelo Payment Gateway</h2>
+                <CreditCard className="h-5 w-5 text-[var(--accent)]" />
+                <h2 className="text-lg font-extrabold">Payment Method</h2>
               </div>
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                 <Lock className="h-3 w-3" />
-                UPI & Sandbox Active
+                PCI-DSS Encrypted
               </span>
             </div>
 
-            {/* Method Switcher */}
-            <div className="mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-[var(--bg-canvas)] p-1.5">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod("UPI")}
-                className={cn(
-                  "flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition-all",
-                  paymentMethod === "UPI"
-                    ? "bg-[var(--accent-obsidian)] text-[var(--accent-foreground)] shadow-sm"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                )}
-              >
-                <QrCode className="h-3.5 w-3.5" />
-                <span>UPI QR / {UPI_ID}</span>
-              </button>
+            <div className="mt-4 space-y-3.5">
+              <label className="block">
+                <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                  Card Number (Test Sandbox)
+                </span>
+                <input
+                  required
+                  value={cardNumber}
+                  onChange={(e) => setCardNumber(e.target.value)}
+                  className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+                />
+              </label>
 
-              <button
-                type="button"
-                onClick={() => setPaymentMethod("CARD")}
-                className={cn(
-                  "flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-bold transition-all",
-                  paymentMethod === "CARD"
-                    ? "bg-[var(--accent-obsidian)] text-[var(--accent-foreground)] shadow-sm"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                )}
-              >
-                <CreditCard className="h-3.5 w-3.5" />
-                <span>Test Card</span>
-              </button>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                    Expiry
+                  </span>
+                  <input
+                    required
+                    value={expiry}
+                    onChange={(e) => setExpiry(e.target.value)}
+                    className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                    CVC
+                  </span>
+                  <input
+                    required
+                    value={cvc}
+                    onChange={(e) => setCvc(e.target.value)}
+                    className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center gap-2 rounded-2xl bg-[var(--accent-soft)]/50 p-3 text-xs text-[var(--accent)]">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span>
+                  Stripe PaymentIntent sandbox active — instant confirmation & PDF receipt.
+                </span>
+              </div>
             </div>
-
-            <AnimatePresence mode="wait">
-              {paymentMethod === "UPI" ? (
-                <motion.div
-                  key="upi"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.22 }}
-                  className="mt-5 space-y-4"
-                >
-                  <div className="flex flex-col items-center rounded-[24px] border border-[var(--border-luxury)] bg-[#F7EFD9]/75 p-5 text-center dark:bg-[#182E23]/80">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[var(--accent)]">
-                      Scan with FamPay / GPay / PhonePe / Paytm
-                    </p>
-
-                    <div className="mt-3 overflow-hidden rounded-[22px] border-2 border-[#1F3B2E]/15 bg-[#F4DC9C] p-2 shadow-md">
-                      <img
-                        src="/images/upi-qr.jpg"
-                        alt={`UPI QR Code for ${UPI_ID}`}
-                        className="h-52 w-52 rounded-2xl object-contain sm:h-56 sm:w-56"
-                      />
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                      <span className="select-all rounded-full border border-[var(--border-luxury)] bg-[#1F3B2E] px-4 py-1.5 font-sans text-xs font-bold tracking-wide text-[#F4EFE2] shadow-xs dark:bg-[#12231B] dark:text-[#C7D5A6]">
-                        {UPI_ID}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleCopyUpi}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-obsidian)] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-foreground)]"
-                      >
-                        {copiedUpi ? (
-                          <>
-                            <Check className="h-3.5 w-3.5" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            <span>Copy UPI</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-
-                    <p className="mt-3 text-xs font-semibold text-[var(--text-secondary)]">
-                      Payable:{" "}
-                      <span className="font-extrabold text-[var(--text-primary)]">
-                        {formatMoney(activeHold.breakdown.totalMinor)}
-                      </span>{" "}
-                      <span className="tabular-nums opacity-80">
-                        (≈ ₹{inrAmount.toLocaleString("en-IN")} INR)
-                      </span>
-                    </p>
-
-                    <a
-                      href={upiDeepLink}
-                      className="mt-3 inline-flex items-center gap-2 rounded-full border border-[var(--border-luxury)] bg-[var(--bg-surface)] px-4 py-2 text-xs font-bold text-[var(--text-primary)] shadow-xs transition-colors hover:bg-[var(--accent-soft)]"
-                    >
-                      <Smartphone className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      <span>Open UPI App Directly</span>
-                    </a>
-                  </div>
-
-                  <label className="block">
-                    <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                      UPI Transaction / UTR Reference (Optional for instant test)
-                    </span>
-                    <input
-                      value={upiUtr}
-                      onChange={(e) => setUpiUtr(e.target.value)}
-                      placeholder="Enter 12-digit UTR (optional)"
-                      className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
-                    />
-                  </label>
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="card"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.22 }}
-                  className="mt-4 space-y-3.5"
-                >
-                  <label className="block">
-                    <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                      Card Number (Test Sandbox)
-                    </span>
-                    <input
-                      required
-                      value={cardNumber}
-                      onChange={(e) => setCardNumber(e.target.value)}
-                      className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
-                    />
-                  </label>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="block">
-                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                        Expiry
-                      </span>
-                      <input
-                        required
-                        value={expiry}
-                        onChange={(e) => setExpiry(e.target.value)}
-                        className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                        CVC
-                      </span>
-                      <input
-                        required
-                        value={cvc}
-                        onChange={(e) => setCvc(e.target.value)}
-                        className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="flex items-center gap-2 rounded-2xl bg-[var(--accent-soft)]/50 p-3 text-xs text-[var(--accent)]">
-                    <ShieldCheck className="h-4 w-4 shrink-0" />
-                    <span>
-                      Stripe PaymentIntent sandbox active — instant confirmation & PDF receipt.
-                    </span>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
           </motion.div>
 
           {errorMessage && (
@@ -423,11 +268,7 @@ export default function CheckoutPage() {
             className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--accent-obsidian)] py-4 text-sm font-bold text-[var(--accent-foreground)] shadow-xl transition-opacity hover:opacity-90"
           >
             <Lock className="h-4 w-4" />
-            <span>
-              {paymentMethod === "UPI"
-                ? `Verify UPI & Confirm (${formatMoney(activeHold.breakdown.totalMinor)})`
-                : `Confirm & Pay ${formatMoney(activeHold.breakdown.totalMinor)}`}
-            </span>
+            <span>Confirm & Pay {formatMoney(activeHold.breakdown.totalMinor)}</span>
           </motion.button>
         </form>
 

@@ -102,8 +102,6 @@ interface BookingContextValue {
     specialRequests: string;
     cardLast4: string;
     cardBrand: string;
-    paymentMethod?: "UPI" | "CARD";
-    upiUtr?: string;
   }) => Promise<ReservationRecord>;
   cancelReservation: (confirmationCode: string) => Promise<void>;
   pmsAuthorized: boolean;
@@ -344,8 +342,6 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       specialRequests: string;
       cardLast4: string;
       cardBrand: string;
-      paymentMethod?: "UPI" | "CARD";
-      upiUtr?: string;
     }): Promise<ReservationRecord> => {
       if (!activeHold) {
         throw new Error("No active inventory hold found");
@@ -353,7 +349,6 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       const room = HOTEL_ROOMS.find((r) => r.id === activeHold.roomId) ?? HOTEL_ROOMS[0];
       const ratePlan =
         room.ratePlans.find((p) => p.id === activeHold.ratePlanId) ?? room.ratePlans[0];
-      const method = payload.paymentMethod ?? "UPI";
 
       let resolvedHoldId = activeHold.holdId;
       const pendingHold = holdPromiseMap.get(activeHold.holdId);
@@ -374,7 +369,6 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
           adults: activeHold.adults,
           children: activeHold.children,
           climate: activeHold.climate,
-          method,
         }),
       });
       if (!intentRes.ok) {
@@ -403,8 +397,6 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
           guestName: payload.guestName,
           guestEmail: payload.guestEmail,
           specialRequests: payload.specialRequests,
-          paymentMethod: method,
-          upiUtr: payload.upiUtr,
           cardBrand: payload.cardBrand,
           cardLast4: payload.cardLast4,
         }),

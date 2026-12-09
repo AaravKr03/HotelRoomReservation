@@ -25,18 +25,12 @@ const ConfirmSchema = z.object({
   guestName: z.string().trim().min(2).max(120),
   guestEmail: z.string().trim().email().max(160),
   specialRequests: z.string().trim().max(500).optional(),
-  paymentMethod: z.enum(["UPI", "CARD"]).default("UPI"),
-  upiUtr: z
-    .string()
-    .trim()
-    .regex(/^[A-Za-z0-9]{0,24}$/)
-    .optional(),
-  cardBrand: z.enum(["UPI", "Visa", "Mastercard", "Amex"]).optional(),
+  cardBrand: z.enum(["Visa", "Mastercard", "Amex"]).default("Visa"),
   cardLast4: z
     .string()
     .trim()
     .regex(/^\d{4}$/)
-    .optional(),
+    .default("4242"),
 });
 
 export async function POST(request: NextRequest) {
@@ -102,14 +96,6 @@ export async function POST(request: NextRequest) {
     const idempotencyKey =
       request.headers.get("idempotency-key") ?? data.holdId;
 
-    const cleanUtr = data.upiUtr?.trim() ?? "";
-    const last4 =
-      data.paymentMethod === "UPI"
-        ? cleanUtr.length >= 4
-          ? cleanUtr.slice(-4)
-          : "1930"
-        : data.cardLast4 ?? "4242";
-
     const reservation = await confirmBookingTransaction({
       idempotencyKey,
       holdId: data.holdId,
@@ -125,9 +111,9 @@ export async function POST(request: NextRequest) {
       specialRequests: data.specialRequests,
       paymentIntentId: data.paymentIntentId,
       webhookEventId: `evt_${crypto.createHash("sha256").update(data.paymentIntentId).digest("hex").slice(0, 16)}`,
-      provider: data.paymentMethod === "UPI" ? "upi_gateway" : "stripe_sandbox",
-      cardBrand: data.paymentMethod === "UPI" ? "UPI" : data.cardBrand ?? "Visa",
-      cardLast4: last4,
+      provider: process.env.STRIPE_SECRET_KEY ? "stripe" : "stripe_sandbox",
+      cardBrand: data.cardBrand,
+      cardLast4: data.cardLast4,
     });
 
     const response = NextResponse.json({ reservation }, { status: 201 });
