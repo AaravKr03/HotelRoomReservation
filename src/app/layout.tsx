@@ -5,6 +5,7 @@ import { AppMotionProvider } from "@/components/MotionPrimitives";
 import { BookingProvider } from "@/context/BookingContext";
 import { FloatingDock } from "@/components/FloatingDock";
 import { RouteTransitionBar } from "@/components/RouteTransitionBar";
+import { GuestAuthModal } from "@/components/GuestAuthModal";
 
 const obliskFont = localFont({
   src: "./fonts/OBLISK.otf",
@@ -53,6 +54,7 @@ export default function RootLayout({
               {children}
             </div>
             <FloatingDock />
+            <GuestAuthModal />
           </BookingProvider>
         </AppMotionProvider>
       </body>

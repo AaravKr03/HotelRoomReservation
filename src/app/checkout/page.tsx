@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
@@ -18,14 +18,37 @@ import { useBooking, type InventoryHold } from "@/context/BookingContext";
 import { formatMoney, formatShortDate } from "@/lib/utils";
 import { SPRING_BOUNCY, SPRING_SMOOTH } from "@/components/MotionPrimitives";
 
+interface StripeCardElement {
+  mount: (el: HTMLElement) => void;
+  unmount: () => void;
+  on: (event: string, cb: (e: { complete?: boolean; error?: { message?: string } }) => void) => void;
+}
+
+interface StripeClient {
+  elements: (opts?: Record<string, unknown>) => {
+    create: (type: "card", opts?: Record<string, unknown>) => StripeCardElement;
+  };
+  confirmCardPayment: (
+    clientSecret: string,
+    data: {
+      payment_method: {
+        card: StripeCardElement;
+        billing_details?: { name?: string; email?: string };
+      };
+    }
+  ) => Promise<{ error?: { message?: string }; paymentIntent?: { status?: string } }>;
+}
+
+const STRIPE_PK = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim() ?? "";
+
 export default function CheckoutPage() {
   const router = useRouter();
-  const { hydrated, activeHold, releaseHold, confirmReservation } = useBooking();
+  const { hydrated, currentUser, activeHold, releaseHold, confirmReservation } = useBooking();
   const [lockedHold, setLockedHold] = useState<InventoryHold | null>(null);
 
   const [secondsLeft, setSecondsLeft] = useState(900);
-  const [guestName, setGuestName] = useState("Aarav");
-  const [guestEmail, setGuestEmail] = useState("aarav@example.com");
+  const [guestName, setGuestName] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
   const [specialRequests, setSpecialRequests] = useState("");
 
   const [cardNumber, setCardNumber] = useState("4242 •••• •••• 4242");
@@ -35,7 +58,69 @@ export default function CheckoutPage() {
   const [processStage, setProcessStage] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string>("");
 
+  const cardContainerRef = useRef<HTMLDivElement | null>(null);
+  const stripeRef = useRef<StripeClient | null>(null);
+  const cardElementRef = useRef<StripeCardElement | null>(null);
+  const [stripeReady, setStripeReady] = useState(false);
+
   const displayHold = activeHold ?? (isProcessing ? lockedHold : null);
+
+  useEffect(() => {
+    if (currentUser) {
+      setGuestName((prev) => prev || currentUser.name);
+      setGuestEmail((prev) => prev || currentUser.email);
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!STRIPE_PK.startsWith("pk_") || !displayHold) return;
+    let cancelled = false;
+
+    const mountStripe = () => {
+      if (cancelled || !cardContainerRef.current) return;
+      const win = window as unknown as { Stripe?: (pk: string) => StripeClient };
+      if (!win.Stripe) return;
+      const stripe = win.Stripe(STRIPE_PK);
+      stripeRef.current = stripe;
+      const elements = stripe.elements();
+      const card = elements.create("card", {
+        style: {
+          base: {
+            color: "#f4efe2",
+            fontSize: "15px",
+            "::placeholder": { color: "#a3b18a" },
+          },
+        },
+      });
+      card.mount(cardContainerRef.current);
+      cardElementRef.current = card;
+      setStripeReady(true);
+    };
+
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[src="https://js.stripe.com/v3/"]'
+    );
+    if (existingScript) {
+      if ((window as unknown as { Stripe?: unknown }).Stripe) {
+        mountStripe();
+      } else {
+        existingScript.addEventListener("load", mountStripe, { once: true });
+      }
+    } else {
+      const script = document.createElement("script");
+      script.src = "https://js.stripe.com/v3/";
+      script.async = true;
+      script.onload = mountStripe;
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      cancelled = true;
+      cardElementRef.current?.unmount();
+      cardElementRef.current = null;
+      setStripeReady(false);
+    };
+  }, [displayHold?.holdId]);
 
   useEffect(() => {
     if (!displayHold) return;
@@ -112,6 +197,24 @@ export default function CheckoutPage() {
           : digits.startsWith("3")
             ? "Amex"
             : "Visa",
+        confirmWithStripe:
+          stripeRef.current && cardElementRef.current
+            ? async (clientSecret: string) => {
+                const res = await stripeRef.current!.confirmCardPayment(clientSecret, {
+                  payment_method: {
+                    card: cardElementRef.current!,
+                    billing_details: { name: guestName, email: guestEmail },
+                  },
+                });
+                if (res.error) {
+                  return {
+                    ok: false as const,
+                    error: res.error.message ?? "Card authorization declined",
+                  };
+                }
+                return { ok: true as const };
+              }
+            : undefined,
       });
 
       setProcessStage("Generating official tax receipt PDF...");
@@ -175,6 +278,7 @@ export default function CheckoutPage() {
                   required
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
+                  placeholder="Aarav Kumar"
                   className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
                 />
               </label>
@@ -188,6 +292,7 @@ export default function CheckoutPage() {
                   type="email"
                   value={guestEmail}
                   onChange={(e) => setGuestEmail(e.target.value)}
+                  placeholder="guest@example.com"
                   className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
                 />
               </label>
@@ -226,47 +331,68 @@ export default function CheckoutPage() {
             </div>
 
             <div className="mt-4 space-y-3.5">
-              <label className="block">
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  Card Number (Test Sandbox)
-                </span>
-                <input
-                  required
-                  value={cardNumber}
-                  onChange={(e) => setCardNumber(e.target.value)}
-                  className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
-                />
-              </label>
+              {STRIPE_PK.startsWith("pk_") ? (
+                <div className="space-y-2">
+                  <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                    Card Details (Stripe Test Mode)
+                  </span>
+                  <div
+                    ref={cardContainerRef}
+                    className="rounded-2xl border border-[var(--border-subtle)] bg-[#193025] px-4 py-3.5"
+                  />
+                  {!stripeReady && (
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Loading Stripe secure card input...
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <label className="block">
+                    <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                      Card Number (Test Sandbox)
+                    </span>
+                    <input
+                      required
+                      value={cardNumber}
+                      onChange={(e) => setCardNumber(e.target.value)}
+                      className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+                    />
+                  </label>
 
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block">
-                  <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                    Expiry
-                  </span>
-                  <input
-                    required
-                    value={expiry}
-                    onChange={(e) => setExpiry(e.target.value)}
-                    className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                    CVC
-                  </span>
-                  <input
-                    required
-                    value={cvc}
-                    onChange={(e) => setCvc(e.target.value)}
-                    className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
-                  />
-                </label>
-              </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                        Expiry
+                      </span>
+                      <input
+                        required
+                        value={expiry}
+                        onChange={(e) => setExpiry(e.target.value)}
+                        className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                        CVC
+                      </span>
+                      <input
+                        required
+                        value={cvc}
+                        onChange={(e) => setCvc(e.target.value)}
+                        className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 font-mono text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
 
               <div className="flex items-center gap-2 rounded-2xl bg-[var(--accent-soft)]/50 p-3 text-xs text-[var(--accent)]">
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 <span>
-                  Stripe PaymentIntent sandbox active — instant confirmation & PDF receipt.
+                  {STRIPE_PK.startsWith("pk_")
+                    ? "Stripe Elements Test Mode active — verified PaymentIntent & PDF receipt."
+                    : "Signed PaymentIntent sandbox active — instant PostgreSQL lock & PDF receipt."}
                 </span>
               </div>
             </div>

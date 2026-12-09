@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   MapPin,
@@ -21,7 +22,7 @@ import { formatMoney, formatShortDate, cn } from "@/lib/utils";
 import { SPRING_SMOOTH, StaggerReveal, StaggerItem } from "@/components/MotionPrimitives";
 
 export default function TripsItineraryPage() {
-  const { reservations, cancelReservation } = useBooking();
+  const { reservations, cancelReservation, currentUser, setAuthModalOpen } = useBooking();
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [receiptModalRes, setReceiptModalRes] = useState<ReservationRecord | null>(null);
 
@@ -100,6 +101,36 @@ export default function TripsItineraryPage() {
             ))}
           </div>
         )}
+
+        {reservations.length === 0 ? (
+          <div className="rounded-[28px] border border-[var(--border-glass)] bg-[var(--bg-surface)] p-8 text-center shadow-[var(--shadow-card)] backdrop-blur-xl sm:p-10">
+            <Sparkles className="mx-auto h-9 w-9 text-[var(--accent)]" />
+            <h3 className="font-editorial mt-4 text-2xl text-[var(--text-primary)]">
+              {currentUser ? "No Stays Booked Yet" : "Private Session — 0 Bookings"}
+            </h3>
+            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[var(--text-secondary)]">
+              {currentUser
+                ? "Reserve any sanctuary suite to verify live inventory locking, payment authorization, and your official PDF tax receipt."
+                : "Reservations and tax receipts are isolated per authenticated guest session. Sign in, try the Sandbox Guest, or complete a new booking."}
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              {!currentUser && (
+                <button
+                  onClick={() => setAuthModalOpen(true)}
+                  className="rounded-full border border-[var(--border-luxury)] bg-[var(--accent-soft)] px-6 py-2.5 text-xs font-bold text-[var(--accent)] transition-opacity hover:opacity-90"
+                >
+                  Sign In / Try Sandbox Guest
+                </button>
+              )}
+              <Link
+                href="/"
+                className="rounded-full bg-[var(--accent-obsidian)] px-6 py-2.5 text-xs font-bold text-[var(--accent-foreground)] transition-opacity hover:opacity-90"
+              >
+                Explore Suites
+              </Link>
+            </div>
+          </div>
+        ) : null}
 
         {activeRes && (
           <StaggerReveal className="space-y-6">

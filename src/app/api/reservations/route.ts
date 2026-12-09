@@ -4,13 +4,17 @@ import { HOTEL_ROOMS } from "@/data/hotels";
 import { calculatePriceBreakdown } from "@/lib/pricing";
 import {
   confirmBookingTransaction,
-  listReservationsForCodes,
+  getActiveHold,
+  listReservationsForGuest,
   verifyIntentToken,
 } from "@/lib/bookingEngine";
 import {
   attachAuthorizedBookingCookie,
   readAuthorizedBookingCodes,
+  readGuestSession,
+  readOwnerToken,
 } from "@/lib/guestSession";
+import { checkRateLimit, getClientIdentifier, verifySameOrigin } from "@/lib/security";
 
 const ReservationSchema = z.object({
   holdId: z.string().min(1),
@@ -31,12 +35,30 @@ const ReservationSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
-  const authorizedCodes = readAuthorizedBookingCodes(request);
-  const reservations = await listReservationsForCodes(authorizedCodes);
+  const session = readGuestSession(request);
+  const ownerToken = readOwnerToken(request);
+  const codes = readAuthorizedBookingCodes(request);
+
+  const reservations = await listReservationsForGuest({
+    userId: session?.userId,
+    ownerToken: ownerToken ?? undefined,
+    codes,
+  });
   return NextResponse.json({ reservations });
 }
 
 export async function POST(request: NextRequest) {
+  if (!verifySameOrigin(request)) {
+    return NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
+  }
+  const rl = checkRateLimit(`reservations_post:${getClientIdentifier(request)}`, 15, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many booking attempts. Please wait." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   try {
     const idempotencyKey =
       request.headers.get("idempotency-key") ??
@@ -82,8 +104,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const hold = await getActiveHold(parsed.data.holdId);
+    const session = readGuestSession(request);
+    const ownerToken = readOwnerToken(request);
+    if (hold) {
+      const userOwns = Boolean(
+        session?.userId && hold.guestUserId && hold.guestUserId === session.userId
+      );
+      const tokenOwns = Boolean(
+        ownerToken && hold.ownerToken && hold.ownerToken === ownerToken
+      );
+      if ((hold.guestUserId || hold.ownerToken) && !userOwns && !tokenOwns) {
+        return NextResponse.json(
+          { error: "Not authorized to convert this inventory hold" },
+          { status: 403 }
+        );
+      }
+    }
+
     const record = await confirmBookingTransaction({
       ...parsed.data,
+      guestUserId: session?.userId ?? hold?.guestUserId ?? undefined,
+      ownerToken: ownerToken ?? (hold?.ownerToken || undefined),
       idempotencyKey,
       cardBrand: parsed.data.paymentBrand,
       cardLast4: parsed.data.paymentLast4,

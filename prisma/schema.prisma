@@ -7,6 +7,18 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model GuestUser {
+  id           String          @id @default(cuid())
+  name         String
+  email        String          @unique
+  passwordHash String
+  avatarUrl    String?
+  isDemo       Boolean         @default(false)
+  holds        InventoryHold[]
+  reservations Reservation[]
+  createdAt    DateTime        @default(now())
+}
+
 model Property {
   id                  String     @id
   name                String
@@ -79,30 +91,37 @@ model DailyInventory {
 }
 
 model InventoryHold {
-  id         String   @id @default(cuid())
-  holdId     String   @unique
-  roomTypeId String
-  roomType   RoomType @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
-  ratePlanId String
-  ratePlan   RatePlan @relation(fields: [ratePlanId], references: [id])
-  checkIn    String
-  checkOut   String
-  adults     Int
-  children   Int
-  climate    String   // AC | NON_AC
-  quantity   Int      @default(1)
-  totalMinor Int
-  expiresAt  DateTime
-  status     String   @default("ACTIVE") // ACTIVE | CONVERTED | EXPIRED | RELEASED
-  createdAt  DateTime @default(now())
+  id          String     @id @default(cuid())
+  holdId      String     @unique
+  guestUserId String?
+  guestUser   GuestUser? @relation(fields: [guestUserId], references: [id], onDelete: SetNull)
+  ownerToken  String     @default("")
+  roomTypeId  String
+  roomType    RoomType   @relation(fields: [roomTypeId], references: [id], onDelete: Cascade)
+  ratePlanId  String
+  ratePlan    RatePlan   @relation(fields: [ratePlanId], references: [id])
+  checkIn     String
+  checkOut    String
+  adults      Int
+  children    Int
+  climate     String     // AC | NON_AC
+  quantity    Int        @default(1)
+  totalMinor  Int
+  expiresAt   DateTime
+  status      String     @default("ACTIVE") // ACTIVE | CONVERTED | EXPIRED | RELEASED
+  createdAt   DateTime   @default(now())
 
   @@index([roomTypeId, status, expiresAt])
+  @@index([guestUserId])
 }
 
 model Reservation {
   id                String             @id @default(cuid())
   confirmationCode  String             @unique
   idempotencyKey    String             @unique
+  guestUserId       String?
+  guestUser         GuestUser?         @relation(fields: [guestUserId], references: [id], onDelete: SetNull)
+  ownerToken        String             @default("")
   roomTypeId        String
   roomType          RoomType           @relation(fields: [roomTypeId], references: [id])
   ratePlanId        String
@@ -129,6 +148,8 @@ model Reservation {
   pmsSyncLogs       PmsSyncLog[]
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
+
+  @@index([guestUserId])
 }
 
 model NightlyBreakdown {

@@ -67,6 +67,14 @@ export interface PmsSyncLogItem {
   createdAt: string;
 }
 
+export interface GuestUserProfile {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl: string | null;
+  isDemo: boolean;
+}
+
 export interface SearchFilters {
   query: string;
   category: string;
@@ -89,6 +97,17 @@ interface BookingContextValue {
   updateFilters: (patch: Partial<SearchFilters>) => void;
   setStayNights: (nights: number) => void;
   hydrated: boolean;
+  currentUser: GuestUserProfile | null;
+  authModalOpen: boolean;
+  setAuthModalOpen: (open: boolean) => void;
+  loginGuest: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signupGuest: (
+    name: string,
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginDemoGuest: () => Promise<{ ok: boolean; error?: string }>;
+  logoutGuest: () => Promise<void>;
   activeHold: InventoryHold | null;
   createHold: (
     room: HotelRoom,
@@ -103,13 +122,14 @@ interface BookingContextValue {
     specialRequests: string;
     cardLast4: string;
     cardBrand: string;
+    confirmWithStripe?: (clientSecret: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   }) => Promise<ReservationRecord>;
   cancelReservation: (confirmationCode: string) => Promise<void>;
   pmsAuthorized: boolean;
   pmsReservations: ReservationRecord[];
   pmsOverrides: Record<string, PmsRoomOverride>;
   pmsSyncLogs: PmsSyncLogItem[];
-  unlockPms: (passcode: string) => Promise<{ ok: boolean; error?: string }>;
+  unlockPms: (username: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   lockPms: () => Promise<void>;
   refreshFromServer: () => Promise<void>;
   updatePmsOverride: (roomId: string, patch: Partial<PmsRoomOverride>) => void;
@@ -155,6 +175,8 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
   ]);
   const [filters, setFilters] = useState<SearchFilters>(DEFAULT_FILTERS);
   const [hydrated, setHydrated] = useState(false);
+  const [currentUser, setCurrentUser] = useState<GuestUserProfile | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
   const [activeHold, setActiveHold] = useState<InventoryHold | null>(null);
   const [reservations, setReservations] = useState<ReservationRecord[]>([]);
   const [pmsAuthorized, setPmsAuthorized] = useState(false);
@@ -164,10 +186,16 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
 
   const refreshFromServer = useCallback(async () => {
     try {
-      const [guestRes, pmsRes] = await Promise.all([
+      const [authRes, guestRes, pmsRes] = await Promise.all([
+        fetch("/api/auth", { cache: "no-store" }),
         fetch("/api/reservations", { cache: "no-store" }),
         fetch("/api/pms", { cache: "no-store" }),
       ]);
+
+      if (authRes.ok) {
+        const authData = await authRes.json();
+        setCurrentUser(authData.user ?? null);
+      }
 
       if (guestRes.ok) {
         const guestData = await guestRes.json();
@@ -369,6 +397,7 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       specialRequests: string;
       cardLast4: string;
       cardBrand: string;
+      confirmWithStripe?: (clientSecret: string) => Promise<{ ok: true } | { ok: false; error: string }>;
     }): Promise<ReservationRecord> => {
       if (!activeHold) {
         throw new Error("No active inventory hold found");
@@ -404,6 +433,13 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
       }
       const intentData = await intentRes.json();
 
+      if (intentData.provider === "stripe" && payload.confirmWithStripe) {
+        const stripeResult = await payload.confirmWithStripe(intentData.clientSecret);
+        if (!stripeResult.ok) {
+          throw new Error(stripeResult.error);
+        }
+      }
+
       const confirmRes = await fetch("/api/payments/confirm", {
         method: "POST",
         headers: {
@@ -414,6 +450,7 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
           holdId: resolvedHoldId,
           paymentIntentId: intentData.paymentIntentId,
           intentToken: intentData.intentToken,
+          provider: intentData.provider,
           roomId: room.id,
           ratePlanId: ratePlan.id,
           checkIn: activeHold.checkIn,
@@ -469,17 +506,87 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
     [refreshFromServer]
   );
 
+  const loginGuest = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch("/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "login", email, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return { ok: false, error: data.error ?? "Sign in failed" };
+        setCurrentUser(data.user ?? null);
+        await refreshFromServer();
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Network error signing in" };
+      }
+    },
+    [refreshFromServer]
+  );
+
+  const signupGuest = useCallback(
+    async (
+      name: string,
+      email: string,
+      password: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch("/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "signup", name, email, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return { ok: false, error: data.error ?? "Registration failed" };
+        setCurrentUser(data.user ?? null);
+        await refreshFromServer();
+        return { ok: true };
+      } catch {
+        return { ok: false, error: "Network error registering account" };
+      }
+    },
+    [refreshFromServer]
+  );
+
+  const loginDemoGuest = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch("/api/auth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "demo" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.error ?? "Sandbox login failed" };
+      setCurrentUser(data.user ?? null);
+      await refreshFromServer();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Network error starting sandbox session" };
+    }
+  }, [refreshFromServer]);
+
+  const logoutGuest = useCallback(async () => {
+    try {
+      await fetch("/api/auth", { method: "DELETE" });
+    } catch {}
+    setCurrentUser(null);
+    setReservations([]);
+    await refreshFromServer();
+  }, [refreshFromServer]);
+
   const unlockPms = useCallback(
-    async (passcode: string): Promise<{ ok: boolean; error?: string }> => {
+    async (username: string, password: string): Promise<{ ok: boolean; error?: string }> => {
       try {
         const res = await fetch("/api/pms/auth", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ passcode }),
+          body: JSON.stringify({ username, password }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          return { ok: false, error: data.error ?? "Invalid passcode" };
+          return { ok: false, error: data.error ?? "Invalid staff credentials" };
         }
         setPmsAuthorized(true);
         await refreshFromServer();
@@ -552,6 +659,13 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
         updateFilters,
         setStayNights,
         hydrated,
+        currentUser,
+        authModalOpen,
+        setAuthModalOpen,
+        loginGuest,
+        signupGuest,
+        loginDemoGuest,
+        logoutGuest,
         activeHold,
         createHold,
         releaseHold,

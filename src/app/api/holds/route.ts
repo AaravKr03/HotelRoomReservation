@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createAtomicHold, releaseHoldById } from "@/lib/bookingEngine";
+import {
+  attachOwnerTokenCookie,
+  generateOwnerToken,
+  isPmsAuthorized,
+  readGuestSession,
+  readOwnerToken,
+} from "@/lib/guestSession";
 import { checkRateLimit, getClientIdentifier, verifySameOrigin } from "@/lib/security";
 
 const HoldSchema = z.object({
@@ -34,22 +41,56 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await createAtomicHold(parsed.data);
+    const session = readGuestSession(request);
+    const existingOwner = readOwnerToken(request);
+    const ownerToken = existingOwner ?? generateOwnerToken();
+
+    const result = await createAtomicHold({
+      ...parsed.data,
+      guestUserId: session?.userId,
+      ownerToken,
+    });
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: 409 });
     }
 
-    return NextResponse.json(result.hold, { status: 201 });
+    const response = NextResponse.json(result.hold, { status: 201 });
+    if (!existingOwner) {
+      attachOwnerTokenCookie(request, response, ownerToken);
+    }
+    return response;
   } catch {
     return NextResponse.json({ error: "Malformed JSON body" }, { status: 400 });
   }
 }
 
 export async function DELETE(request: NextRequest) {
+  if (!verifySameOrigin(request)) {
+    return NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
+  }
+  const rl = checkRateLimit(`holds_del:${getClientIdentifier(request)}`, 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests" },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const holdId = request.nextUrl.searchParams.get("holdId");
   if (!holdId) {
     return NextResponse.json({ error: "holdId query param required" }, { status: 400 });
   }
-  const released = await releaseHoldById(holdId);
-  return NextResponse.json({ released });
+
+  const session = readGuestSession(request);
+  const ownerToken = readOwnerToken(request);
+  const status = await releaseHoldById(holdId, {
+    guestUserId: session?.userId,
+    ownerToken: ownerToken ?? undefined,
+    isPms: isPmsAuthorized(request),
+  });
+
+  if (status === "forbidden") {
+    return NextResponse.json({ error: "Not authorized to release this hold" }, { status: 403 });
+  }
+  return NextResponse.json({ released: status === "released" });
 }

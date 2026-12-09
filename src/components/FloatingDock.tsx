@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { Home, Heart, Compass, Server } from "lucide-react";
+import { Home, Heart, Compass } from "lucide-react";
 import { useBooking } from "@/context/BookingContext";
 import { SPRING_SMOOTH } from "@/components/MotionPrimitives";
 import { cn } from "@/lib/utils";
@@ -46,13 +46,6 @@ export function FloatingDock() {
       icon: Compass,
       badge: activeTripsCount,
       isActive: pathname.startsWith("/trips") || pathname.startsWith("/bookings"),
-    },
-    {
-      href: "/pms",
-      label: "Hotel PMS",
-      activeLabel: "PMS Sync",
-      icon: Server,
-      isActive: pathname.startsWith("/pms"),
     },
   ];
 

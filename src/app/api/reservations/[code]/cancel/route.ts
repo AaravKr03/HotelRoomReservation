@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cancelReservationByCode } from "@/lib/bookingEngine";
+import {
+  cancelReservationByCode,
+  getReservationWithAccessByCode,
+} from "@/lib/bookingEngine";
 import { isAuthorizedForBooking, isPmsAuthorized } from "@/lib/guestSession";
 import { verifySameOrigin } from "@/lib/security";
 
@@ -11,12 +14,18 @@ export async function POST(
     return NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
   }
   const { code } = await params;
-  if (!isAuthorizedForBooking(request, code) && !isPmsAuthorized(request)) {
+  const loaded = await getReservationWithAccessByCode(code);
+
+  if (
+    !loaded ||
+    (!isAuthorizedForBooking(request, loaded.access) && !isPmsAuthorized(request))
+  ) {
     return NextResponse.json(
       { error: "Not authorized to cancel this reservation" },
       { status: 403 }
     );
   }
+
   const updated = await cancelReservationByCode(code);
   if (!updated) {
     return NextResponse.json({ error: "Reservation not found" }, { status: 404 });

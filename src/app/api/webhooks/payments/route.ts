@@ -4,8 +4,9 @@ import {
   confirmBookingTransaction,
   verifyWebhookSignature,
 } from "@/lib/bookingEngine";
+import { verifyStripeWebhookSignature } from "@/lib/stripeServer";
 
-const WebhookSchema = z.object({
+const CustomWebhookSchema = z.object({
   eventId: z.string().min(1),
   type: z.literal("payment_intent.succeeded"),
   paymentIntentId: z.string().min(1),
@@ -26,12 +27,44 @@ const WebhookSchema = z.object({
   cardLast4: z.string().regex(/^[A-Za-z0-9]{4}$/).optional(),
 });
 
+const StripeEventSchema = z.object({
+  id: z.string().min(1),
+  type: z.literal("payment_intent.succeeded"),
+  data: z.object({
+    object: z.object({
+      id: z.string().min(1),
+      metadata: z
+        .object({
+          holdId: z.string().optional(),
+          roomId: z.string().optional(),
+          ratePlanId: z.string().optional(),
+          checkIn: z.string().optional(),
+          checkOut: z.string().optional(),
+          guestName: z.string().optional(),
+          guestEmail: z.string().optional(),
+        })
+        .optional(),
+    }),
+  }),
+});
+
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
-  const signature = request.headers.get("x-avelo-signature");
+  const stripeSignature = request.headers.get("stripe-signature");
+  const aveloSignature = request.headers.get("x-avelo-signature");
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET?.trim() ?? "";
 
-  // Unconditional HMAC-SHA256 verification required on all webhook calls
-  if (!signature || !verifyWebhookSignature(rawBody, signature)) {
+  const validStripe = Boolean(
+    stripeSignature &&
+      webhookSecret &&
+      verifyStripeWebhookSignature(rawBody, stripeSignature, webhookSecret)
+  );
+  const validAvelo = Boolean(
+    aveloSignature && verifyWebhookSignature(rawBody, aveloSignature)
+  );
+
+  // Unconditional HMAC-SHA256 / Stripe-Signature verification required
+  if (!validStripe && !validAvelo) {
     return NextResponse.json(
       { error: "Unauthorized webhook signature" },
       { status: 401 }
@@ -39,20 +72,42 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const parsed = WebhookSchema.safeParse(JSON.parse(rawBody));
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Invalid webhook payload", issues: parsed.error.flatten() },
-        { status: 400 }
-      );
+    const rawJson = JSON.parse(rawBody);
+    const customParsed = CustomWebhookSchema.safeParse(rawJson);
+    if (customParsed.success) {
+      const reservation = await confirmBookingTransaction({
+        ...customParsed.data,
+        webhookEventId: customParsed.data.eventId,
+      });
+      return NextResponse.json({ received: true, reservation }, { status: 201 });
     }
 
-    const reservation = await confirmBookingTransaction({
-      ...parsed.data,
-      webhookEventId: parsed.data.eventId,
-    });
+    const stripeParsed = StripeEventSchema.safeParse(rawJson);
+    if (stripeParsed.success) {
+      const meta = stripeParsed.data.data.object.metadata;
+      if (meta?.roomId && meta?.ratePlanId && meta?.checkIn && meta?.checkOut) {
+        const reservation = await confirmBookingTransaction({
+          idempotencyKey: meta.holdId || stripeParsed.data.data.object.id,
+          holdId: meta.holdId,
+          roomId: meta.roomId,
+          ratePlanId: meta.ratePlanId,
+          checkIn: meta.checkIn,
+          checkOut: meta.checkOut,
+          adults: 2,
+          children: 0,
+          climate: "AC",
+          guestName: meta.guestName || "Verified Stripe Guest",
+          guestEmail: meta.guestEmail || "guest@stripe-verified.local",
+          paymentIntentId: stripeParsed.data.data.object.id,
+          webhookEventId: stripeParsed.data.id,
+          provider: "stripe",
+        });
+        return NextResponse.json({ received: true, reservation }, { status: 201 });
+      }
+      return NextResponse.json({ received: true, acknowledged: true }, { status: 200 });
+    }
 
-    return NextResponse.json({ received: true, reservation }, { status: 201 });
+    return NextResponse.json({ error: "Unsupported webhook payload" }, { status: 400 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Webhook processing failed";
     return NextResponse.json({ error: message }, { status: 409 });

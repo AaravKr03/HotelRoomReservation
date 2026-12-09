@@ -3,8 +3,8 @@ import { z } from "zod";
 import {
   attachPmsSessionCookie,
   clearPmsSessionCookie,
-  getPmsPasscode,
   isPmsAuthorized,
+  verifyPmsCredentials,
 } from "@/lib/guestSession";
 import {
   checkRateLimit,
@@ -13,7 +13,8 @@ import {
 } from "@/lib/security";
 
 const AuthSchema = z.object({
-  passcode: z.string().min(1).max(64),
+  username: z.string().trim().min(1).max(64),
+  password: z.string().min(1).max(128),
 });
 
 export async function GET(request: NextRequest) {
@@ -26,10 +27,10 @@ export async function POST(request: NextRequest) {
   }
 
   const clientIp = getClientIdentifier(request);
-  const rl = checkRateLimit(`pms_auth:${clientIp}`, 10, 60_000);
+  const rl = checkRateLimit(`pms_auth_fail:${clientIp}`, 5, 15 * 60_000, false);
   if (!rl.allowed) {
     return NextResponse.json(
-      { error: "Too many login attempts. Please wait a minute." },
+      { error: "Too many failed staff login attempts. Locked for 15 minutes." },
       { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
     );
   }
@@ -38,15 +39,19 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const parsed = AuthSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Passcode is required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Staff username and password are required" },
+        { status: 400 }
+      );
     }
 
-    if (parsed.data.passcode.trim() !== getPmsPasscode()) {
-      return NextResponse.json({ error: "Invalid PMS staff passcode" }, { status: 401 });
+    if (!verifyPmsCredentials(parsed.data.username, parsed.data.password)) {
+      checkRateLimit(`pms_auth_fail:${clientIp}`, 5, 15 * 60_000, true);
+      return NextResponse.json({ error: "Invalid staff credentials" }, { status: 401 });
     }
 
     const res = NextResponse.json({ authorized: true });
-    attachPmsSessionCookie(request, res);
+    attachPmsSessionCookie(request, res, parsed.data.username.trim());
     return res;
   } catch {
     return NextResponse.json({ error: "Malformed JSON body" }, { status: 400 });

@@ -2,20 +2,18 @@ import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ensureDatabaseSeeded } from "@/lib/seedDb";
+import { getSessionSecret } from "@/lib/guestSession";
 import { HOTEL_ROOMS } from "@/data/hotels";
 import { calculatePriceBreakdown, type ClimateChoice } from "@/lib/pricing";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-// Ephemeral per-process fallback only when env var is omitted in local dev
-const EPHEMERAL_SECRET = crypto.randomBytes(32).toString("hex");
-
 function getSigningSecret(): string {
-  const configured = process.env.STRIPE_WEBHOOK_SECRET;
-  if (configured && configured.trim().length >= 16) {
-    return configured.trim();
+  const configured = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+  if (configured && configured.length >= 16) {
+    return configured;
   }
-  return EPHEMERAL_SECRET;
+  return getSessionSecret();
 }
 
 export function validateStayDates(
@@ -174,6 +172,8 @@ export async function createAtomicHold(input: {
   adults: number;
   children: number;
   climate: ClimateChoice;
+  guestUserId?: string;
+  ownerToken?: string;
 }) {
   await ensureDatabaseSeeded();
   const room = HOTEL_ROOMS.find((r) => r.id === input.roomId);
@@ -245,6 +245,8 @@ export async function createAtomicHold(input: {
     const hold = await tx.inventoryHold.create({
       data: {
         holdId,
+        guestUserId: input.guestUserId ?? null,
+        ownerToken: input.ownerToken ?? "",
         roomTypeId: room.id,
         ratePlanId: ratePlan.id,
         checkIn: input.checkIn,
@@ -287,11 +289,28 @@ export async function getActiveHold(holdId: string) {
   });
 }
 
-export async function releaseHoldById(holdId: string) {
+export async function releaseHoldById(
+  holdId: string,
+  caller?: { guestUserId?: string; ownerToken?: string; isPms?: boolean }
+): Promise<"released" | "forbidden" | "not_found"> {
   await ensureDatabaseSeeded();
   return prisma.$transaction(async (tx) => {
     const hold = await tx.inventoryHold.findUnique({ where: { holdId } });
-    if (!hold || hold.status !== "ACTIVE") return false;
+    if (!hold) return "not_found";
+
+    if (caller && !caller.isPms) {
+      const userMatch = Boolean(
+        caller.guestUserId && hold.guestUserId && caller.guestUserId === hold.guestUserId
+      );
+      const tokenMatch = Boolean(
+        caller.ownerToken && hold.ownerToken && caller.ownerToken === hold.ownerToken
+      );
+      if (!userMatch && !tokenMatch) {
+        return "forbidden";
+      }
+    }
+
+    if (hold.status !== "ACTIVE") return "not_found";
 
     const dates = getDateRange(hold.checkIn, hold.checkOut);
     for (const stayDate of dates) {
@@ -310,7 +329,7 @@ export async function releaseHoldById(holdId: string) {
       where: { id: hold.id },
       data: { status: "RELEASED" },
     });
-    return true;
+    return "released";
   });
 }
 
@@ -357,6 +376,8 @@ export function verifyIntentToken(
 export async function confirmBookingTransaction(input: {
   idempotencyKey: string;
   holdId?: string;
+  guestUserId?: string;
+  ownerToken?: string;
   roomId: string;
   ratePlanId: string;
   checkIn: string;
@@ -493,6 +514,8 @@ export async function confirmBookingTransaction(input: {
       data: {
         confirmationCode,
         idempotencyKey: input.idempotencyKey,
+        guestUserId: input.guestUserId ?? null,
+        ownerToken: input.ownerToken ?? "",
         roomTypeId: room.id,
         ratePlanId: ratePlan.id,
         checkIn: input.checkIn,
@@ -628,11 +651,28 @@ export function maskEmail(email: string): string {
   return `${prefix}***@${domain}`;
 }
 
-export async function listReservationsForCodes(codes: string[]) {
+export async function listReservationsForGuest(options: {
+  userId?: string;
+  ownerToken?: string;
+  codes: string[];
+}) {
   await ensureDatabaseSeeded();
-  const allowedCodes = Array.from(new Set(["HTL-8492K", ...codes]));
+  const filters: Prisma.ReservationWhereInput[] = [];
+  if (options.userId) {
+    filters.push({ guestUserId: options.userId });
+  }
+  if (options.ownerToken) {
+    filters.push({ ownerToken: options.ownerToken });
+  }
+  if (options.codes.length > 0) {
+    filters.push({ confirmationCode: { in: options.codes } });
+  }
+  if (filters.length === 0) {
+    return [];
+  }
+
   const rows = await prisma.reservation.findMany({
-    where: { confirmationCode: { in: allowedCodes } },
+    where: { OR: filters },
     orderBy: { createdAt: "desc" },
     include: {
       roomType: { include: { property: true } },
@@ -662,7 +702,7 @@ export async function listAllReservationsMasked() {
   });
 }
 
-export async function getReservationByCode(confirmationCode: string) {
+export async function getReservationWithAccessByCode(confirmationCode: string) {
   await ensureDatabaseSeeded();
   const row = await prisma.reservation.findUnique({
     where: { confirmationCode },
@@ -674,7 +714,14 @@ export async function getReservationByCode(confirmationCode: string) {
     },
   });
   if (!row) return null;
-  return formatReservationRecord(row);
+  return {
+    record: formatReservationRecord(row),
+    access: {
+      confirmationCode: row.confirmationCode,
+      guestUserId: row.guestUserId,
+      ownerToken: row.ownerToken,
+    },
+  };
 }
 
 export async function getPublicInventorySummary() {

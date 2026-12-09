@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getReservationByCode } from "@/lib/bookingEngine";
+import { getReservationWithAccessByCode } from "@/lib/bookingEngine";
 import { generateReceiptPdfBuffer } from "@/lib/pdfReceipt";
-import { isAuthorizedForBooking } from "@/lib/guestSession";
+import { isAuthorizedForBooking, isPmsAuthorized } from "@/lib/guestSession";
 import { formatMoney } from "@/lib/utils";
 
 function escapeHtml(value: string): string {
@@ -18,18 +18,19 @@ export async function GET(
   { params }: { params: Promise<{ code: string }> }
 ) {
   const { code } = await params;
-  if (!isAuthorizedForBooking(request, code)) {
+  const loaded = await getReservationWithAccessByCode(code);
+
+  if (
+    !loaded ||
+    (!isAuthorizedForBooking(request, loaded.access) && !isPmsAuthorized(request))
+  ) {
     return NextResponse.json(
       { error: "Not authorized to access this receipt" },
       { status: 403 }
     );
   }
 
-  const reservation = await getReservationByCode(code);
-  if (!reservation) {
-    return NextResponse.json({ error: "Reservation not found" }, { status: 404 });
-  }
-
+  const reservation = loaded.record;
   const format = request.nextUrl.searchParams.get("format") ?? "html";
   if (format === "pdf") {
     const pdfBuffer = await generateReceiptPdfBuffer(reservation);

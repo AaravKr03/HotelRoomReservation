@@ -3,12 +3,12 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
-import { Bell, Moon, Sun, CheckCircle2, Sparkles } from "lucide-react";
+import { Bell, Moon, Sun, CheckCircle2, Sparkles, User } from "lucide-react";
 import { useBooking } from "@/context/BookingContext";
 import { SPRING_BOUNCY, SPRING_SMOOTH } from "@/components/MotionPrimitives";
 
 export function HeaderBar() {
-  const { theme, toggleTheme, reservations } = useBooking();
+  const { theme, toggleTheme, reservations, currentUser, setAuthModalOpen } = useBooking();
   const [notifOpen, setNotifOpen] = useState(false);
 
   const latestConfirmed = reservations.find((r) => r.status === "CONFIRMED");
@@ -32,17 +32,42 @@ export function HeaderBar() {
       </div>
 
       <div className="flex items-center gap-3">
-        {/* Guest Pill */}
-        <div className="hidden items-center gap-2.5 rounded-full border border-[var(--border-glass)] bg-[var(--bg-glass)] py-1.5 pl-1.5 pr-4 shadow-xs backdrop-blur-xl sm:flex">
-          <img
-            src="/images/aarav-avatar.jpg"
-            alt="Aarav Avatar"
-            className="h-7 w-7 rounded-full object-cover"
-          />
-          <span className="text-xs font-semibold text-[var(--text-primary)]">
-            Welcome, Aarav
-          </span>
-        </div>
+        {/* Guest Auth / Profile Pill */}
+        <motion.button
+          whileTap={{ scale: 0.95 }}
+          transition={SPRING_BOUNCY}
+          onClick={() => setAuthModalOpen(true)}
+          aria-label={currentUser ? "Manage guest account" : "Sign in"}
+          className="flex items-center gap-2 rounded-full border border-[var(--border-glass)] bg-[var(--bg-glass)] py-1.5 pl-1.5 pr-3.5 shadow-xs backdrop-blur-xl transition-colors hover:border-[var(--border-luxury)]"
+        >
+          {currentUser ? (
+            <>
+              {currentUser.avatarUrl ? (
+                <img
+                  src={currentUser.avatarUrl}
+                  alt={`${currentUser.name} Avatar`}
+                  className="h-7 w-7 rounded-full object-cover"
+                />
+              ) : (
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-obsidian)] font-block text-xs text-[var(--accent-foreground)]">
+                  {currentUser.name.slice(0, 1).toUpperCase()}
+                </span>
+              )}
+              <span className="hidden text-xs font-semibold text-[var(--text-primary)] sm:inline">
+                Welcome, {currentUser.name.split(" ")[0]}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+                <User className="h-3.5 w-3.5" />
+              </span>
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                Sign In
+              </span>
+            </>
+          )}
+        </motion.button>
 
         {/* Light / Dark Mode Switch */}
         <motion.button

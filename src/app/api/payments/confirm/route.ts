@@ -8,13 +8,22 @@ import {
   getActiveHold,
   verifyIntentToken,
 } from "@/lib/bookingEngine";
-import { attachAuthorizedBookingCookie } from "@/lib/guestSession";
+import {
+  attachAuthorizedBookingCookie,
+  readGuestSession,
+  readOwnerToken,
+} from "@/lib/guestSession";
 import { checkRateLimit, getClientIdentifier, verifySameOrigin } from "@/lib/security";
+import {
+  isStripeConfigured,
+  verifyStripePaymentIntentSucceeded,
+} from "@/lib/stripeServer";
 
 const ConfirmSchema = z.object({
   holdId: z.string().min(1),
   paymentIntentId: z.string().min(1),
   intentToken: z.string().min(16),
+  provider: z.enum(["stripe", "stripe_sandbox"]).optional(),
   roomId: z.string().min(1),
   ratePlanId: z.string().min(1),
   checkIn: z.string().min(8),
@@ -93,12 +102,50 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const session = readGuestSession(request);
+    const ownerToken = readOwnerToken(request);
+    const userOwns = Boolean(
+      session?.userId && hold.guestUserId && hold.guestUserId === session.userId
+    );
+    const tokenOwns = Boolean(
+      ownerToken && hold.ownerToken && hold.ownerToken === ownerToken
+    );
+    if ((hold.guestUserId || hold.ownerToken) && !userOwns && !tokenOwns) {
+      return NextResponse.json(
+        { error: "Not authorized to confirm this hold" },
+        { status: 403 }
+      );
+    }
+
+    let cardBrand: string = data.cardBrand;
+    let cardLast4: string = data.cardLast4;
+    let provider: "stripe" | "stripe_sandbox" = "stripe_sandbox";
+
+    if (
+      data.provider === "stripe" &&
+      isStripeConfigured()
+    ) {
+      const verified = await verifyStripePaymentIntentSucceeded(
+        data.paymentIntentId,
+        breakdown.totalMinor,
+        data.holdId
+      );
+      if (!verified.ok) {
+        return NextResponse.json({ error: verified.error }, { status: 402 });
+      }
+      cardBrand = verified.cardBrand;
+      cardLast4 = verified.cardLast4;
+      provider = "stripe";
+    }
+
     const idempotencyKey =
       request.headers.get("idempotency-key") ?? data.holdId;
 
     const reservation = await confirmBookingTransaction({
       idempotencyKey,
       holdId: data.holdId,
+      guestUserId: session?.userId ?? hold.guestUserId ?? undefined,
+      ownerToken: ownerToken ?? (hold.ownerToken || undefined),
       roomId: data.roomId,
       ratePlanId: data.ratePlanId,
       checkIn: data.checkIn,
@@ -111,9 +158,9 @@ export async function POST(request: NextRequest) {
       specialRequests: data.specialRequests,
       paymentIntentId: data.paymentIntentId,
       webhookEventId: `evt_${crypto.createHash("sha256").update(data.paymentIntentId).digest("hex").slice(0, 16)}`,
-      provider: process.env.STRIPE_SECRET_KEY ? "stripe" : "stripe_sandbox",
-      cardBrand: data.cardBrand,
-      cardLast4: data.cardLast4,
+      provider,
+      cardBrand,
+      cardLast4,
     });
 
     const response = NextResponse.json({ reservation }, { status: 201 });

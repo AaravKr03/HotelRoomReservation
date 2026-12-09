@@ -32,7 +32,8 @@ export default function HotelPmsConsolePage() {
     getEffectiveRoomAllotment,
   } = useBooking();
 
-  const [passcode, setPasscode] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
   const [unlocking, setUnlocking] = useState(false);
 
@@ -41,11 +42,12 @@ export default function HotelPmsConsolePage() {
     if (unlocking) return;
     setUnlocking(true);
     setAuthError("");
-    const res = await unlockPms(passcode);
+    const res = await unlockPms(username, password);
     if (!res.ok) {
-      setAuthError(res.error ?? "Invalid staff passcode");
+      setAuthError(res.error ?? "Invalid staff credentials");
     } else {
-      setPasscode("");
+      setUsername("");
+      setPassword("");
     }
     setUnlocking(false);
   };
@@ -102,17 +104,29 @@ export default function HotelPmsConsolePage() {
               Front-Desk Staff Authentication
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-secondary)]">
-              Enter your hotel PMS staff passcode to unlock ARI allotment controls, guest reservations, and sync audit logs.
+              Sign in with authorized hotel staff credentials to unlock ARI allotment controls, guest reservations, and sync audit logs.
             </p>
 
-            <input
-              type="password"
-              required
-              value={passcode}
-              onChange={(e) => setPasscode(e.target.value)}
-              placeholder="Enter staff passcode (demo: 2026)"
-              className="mt-5 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-center text-base font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
-            />
+            <div className="mt-5 space-y-3">
+              <input
+                type="text"
+                required
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Staff username"
+                className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-center text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+              />
+              <input
+                type="password"
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Staff password"
+                className="w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-center text-base font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+              />
+            </div>
 
             {authError && (
               <p className="mt-2 text-xs font-semibold text-rose-500">{authError}</p>
