@@ -14,7 +14,10 @@ import {
 import { hashPassword, verifyPassword } from "@/lib/auth";
 import { checkRateLimit, verifySameOrigin } from "@/lib/security";
 import { signWebhookPayload, verifyWebhookSignature } from "@/lib/bookingEngine";
-import { verifyStripeWebhookSignature } from "@/lib/stripeServer";
+import {
+  verifyStripePaymentIntentSucceeded,
+  verifyStripeWebhookSignature,
+} from "@/lib/stripeServer";
 
 function makeMockCookieResponse() {
   const store = new Map<string, string>();
@@ -224,5 +227,91 @@ describe("Webhook signatures, CSRF origin check & rate limiter", () => {
     const blocked = checkRateLimit(key, 2, 60_000);
     assert.equal(blocked.allowed, false);
     assert.ok(blocked.retryAfterSeconds >= 1);
+  });
+
+  it("verifies PaymentIntent status, amount, currency, and strict holdId metadata with Stripe API", async () => {
+    const prevSecret = process.env.STRIPE_SECRET_KEY;
+    const prevFetch = globalThis.fetch;
+    process.env.STRIPE_SECRET_KEY = "sk_test_mock_key_12345";
+
+    let mockPiResponse: Record<string, unknown> = {};
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify(mockPiResponse), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof fetch;
+
+    try {
+      // 1. Non-succeeded status rejected
+      mockPiResponse = {
+        id: "pi_1",
+        status: "requires_payment_method",
+        amount: 85860,
+        currency: "usd",
+        metadata: { holdId: "hold_123" },
+      };
+      const badStatus = await verifyStripePaymentIntentSucceeded("pi_1", 85860, "hold_123", "usd");
+      assert.equal(badStatus.ok, false);
+
+      // 2. Wrong currency rejected
+      mockPiResponse = {
+        id: "pi_1",
+        status: "succeeded",
+        amount: 85860,
+        currency: "jpy",
+        metadata: { holdId: "hold_123" },
+      };
+      const badCurrency = await verifyStripePaymentIntentSucceeded("pi_1", 85860, "hold_123", "usd");
+      assert.equal(badCurrency.ok, false);
+
+      // 3. Wrong amount / partial amount_received rejected
+      mockPiResponse = {
+        id: "pi_1",
+        status: "succeeded",
+        amount: 85860,
+        amount_received: 50000,
+        currency: "usd",
+        metadata: { holdId: "hold_123" },
+      };
+      const badAmount = await verifyStripePaymentIntentSucceeded("pi_1", 85860, "hold_123", "usd");
+      assert.equal(badAmount.ok, false);
+
+      // 4. Missing or mismatched holdId metadata rejected
+      mockPiResponse = {
+        id: "pi_1",
+        status: "succeeded",
+        amount: 85860,
+        currency: "usd",
+        metadata: {},
+      };
+      const missingHold = await verifyStripePaymentIntentSucceeded("pi_1", 85860, "hold_123", "usd");
+      assert.equal(missingHold.ok, false);
+
+      mockPiResponse.metadata = { holdId: "hold_other" };
+      const wrongHold = await verifyStripePaymentIntentSucceeded("pi_1", 85860, "hold_123", "usd");
+      assert.equal(wrongHold.ok, false);
+
+      // 5. Exact valid PaymentIntent accepted
+      mockPiResponse = {
+        id: "pi_1",
+        status: "succeeded",
+        amount: 85860,
+        amount_received: 85860,
+        currency: "usd",
+        metadata: { holdId: "hold_123" },
+        latest_charge: {
+          payment_method_details: { card: { brand: "mastercard", last4: "5555" } },
+        },
+      };
+      const valid = await verifyStripePaymentIntentSucceeded("pi_1", 85860, "hold_123", "usd");
+      assert.equal(valid.ok, true);
+      if (valid.ok) {
+        assert.equal(valid.cardBrand, "Mastercard");
+        assert.equal(valid.cardLast4, "5555");
+      }
+    } finally {
+      globalThis.fetch = prevFetch;
+      process.env.STRIPE_SECRET_KEY = prevSecret;
+    }
   });
 });

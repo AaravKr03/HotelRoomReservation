@@ -120,10 +120,11 @@ export async function POST(request: NextRequest) {
       const verified = await verifyStripePaymentIntentSucceeded(
         data.paymentIntentId,
         breakdown.totalMinor,
-        hold.holdId
+        hold.holdId,
+        "usd"
       );
       if (!verified.ok) {
-        return NextResponse.json({ error: verified.error }, { status: 402 });
+        return NextResponse.json({ error: verified.error }, { status: verified.statusCode });
       }
       cardBrand = verified.cardBrand;
       cardLast4 = verified.cardLast4;

@@ -435,6 +435,60 @@ export function assertHoldOwnership(
   }
 }
 
+export async function findExistingReservationForWebhook(input: {
+  webhookEventId?: string;
+  paymentIntentId?: string;
+  idempotencyKey?: string;
+}) {
+  await ensureDatabaseSeeded();
+
+  if (input.webhookEventId) {
+    const byEvent = await prisma.payment.findUnique({
+      where: { webhookEventId: input.webhookEventId },
+      include: {
+        reservation: {
+          include: {
+            roomType: { include: { property: true } },
+            ratePlan: true,
+            payments: true,
+          },
+        },
+      },
+    });
+    if (byEvent) return formatReservationRecord(byEvent.reservation);
+  }
+
+  if (input.paymentIntentId) {
+    const byIntent = await prisma.payment.findUnique({
+      where: { paymentIntentId: input.paymentIntentId },
+      include: {
+        reservation: {
+          include: {
+            roomType: { include: { property: true } },
+            ratePlan: true,
+            payments: true,
+          },
+        },
+      },
+    });
+    if (byIntent) return formatReservationRecord(byIntent.reservation);
+  }
+
+  if (input.idempotencyKey) {
+    const byIdem = await prisma.reservation.findUnique({
+      where: { idempotencyKey: input.idempotencyKey },
+      include: {
+        roomType: { include: { property: true } },
+        ratePlan: true,
+        payments: true,
+      },
+    });
+    if (byIdem) return formatReservationRecord(byIdem);
+  }
+
+  return null;
+}
+
 export async function confirmBookingTransaction(input: {
   idempotencyKey: string;
   holdId?: string;
@@ -467,7 +521,7 @@ export async function confirmBookingTransaction(input: {
   const requireHold = input.requireHold ?? true;
 
   const created = await prisma.$transaction(async (tx) => {
-    // 1. In-transaction idempotency & webhook replay checks
+    // 1. In-transaction idempotency & duplicate payment replay checks
     const existing = await tx.reservation.findUnique({
       where: { idempotencyKey: input.idempotencyKey },
       include: { roomType: { include: { property: true } }, ratePlan: true, payments: true },
@@ -478,7 +532,7 @@ export async function confirmBookingTransaction(input: {
     }
 
     if (input.webhookEventId) {
-      const existingPayment = await tx.payment.findUnique({
+      const existingByEvent = await tx.payment.findUnique({
         where: { webhookEventId: input.webhookEventId },
         include: {
           reservation: {
@@ -490,9 +544,28 @@ export async function confirmBookingTransaction(input: {
           },
         },
       });
-      if (existingPayment) {
-        assertHoldOwnership(existingPayment.reservation, caller);
-        return existingPayment.reservation;
+      if (existingByEvent) {
+        assertHoldOwnership(existingByEvent.reservation, caller);
+        return existingByEvent.reservation;
+      }
+    }
+
+    if (input.paymentIntentId) {
+      const existingByIntent = await tx.payment.findUnique({
+        where: { paymentIntentId: input.paymentIntentId },
+        include: {
+          reservation: {
+            include: {
+              roomType: { include: { property: true } },
+              ratePlan: true,
+              payments: true,
+            },
+          },
+        },
+      });
+      if (existingByIntent) {
+        assertHoldOwnership(existingByIntent.reservation, caller);
+        return existingByIntent.reservation;
       }
     }
 

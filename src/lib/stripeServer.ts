@@ -53,14 +53,22 @@ export async function createStripePaymentIntent(params: {
 export async function verifyStripePaymentIntentSucceeded(
   paymentIntentId: string,
   expectedAmountMinor: number,
-  expectedHoldId: string
+  expectedHoldId: string,
+  expectedCurrency = "usd"
 ): Promise<
-  | { ok: true; cardBrand: string; cardLast4: string }
-  | { ok: false; error: string }
+  | {
+      ok: true;
+      cardBrand: string;
+      cardLast4: string;
+      amountMinor: number;
+      currency: string;
+      holdId: string;
+    }
+  | { ok: false; error: string; statusCode: number }
 > {
   const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
   if (!secretKey) {
-    return { ok: false, error: "Stripe secret key unavailable" };
+    return { ok: false, error: "Stripe secret key unavailable", statusCode: 503 };
   }
 
   const res = await fetch(
@@ -72,12 +80,19 @@ export async function verifyStripePaymentIntentSucceeded(
     }
   );
   if (!res.ok) {
-    return { ok: false, error: "Unable to verify PaymentIntent with Stripe" };
+    return {
+      ok: false,
+      error: "Unable to verify PaymentIntent with Stripe",
+      statusCode: 502,
+    };
   }
 
   const pi = (await res.json()) as {
-    status: string;
-    amount: number;
+    id?: string;
+    status?: string;
+    amount?: number;
+    amount_received?: number;
+    currency?: string;
     metadata?: { holdId?: string };
     latest_charge?: {
       payment_method_details?: {
@@ -87,13 +102,39 @@ export async function verifyStripePaymentIntentSucceeded(
   };
 
   if (pi.status !== "succeeded") {
-    return { ok: false, error: `Stripe PaymentIntent status is '${pi.status}'` };
+    return {
+      ok: false,
+      error: `Stripe PaymentIntent status is '${pi.status ?? "unknown"}'`,
+      statusCode: 402,
+    };
   }
-  if (pi.amount !== expectedAmountMinor) {
-    return { ok: false, error: "Stripe PaymentIntent amount mismatch" };
+
+  const actualCurrency = (pi.currency ?? "").toLowerCase();
+  if (actualCurrency !== expectedCurrency.toLowerCase()) {
+    return {
+      ok: false,
+      error: `Stripe PaymentIntent currency mismatch (expected ${expectedCurrency}, got ${actualCurrency || "none"})`,
+      statusCode: 409,
+    };
   }
-  if (pi.metadata?.holdId && pi.metadata.holdId !== expectedHoldId) {
-    return { ok: false, error: "Stripe PaymentIntent hold mismatch" };
+
+  if (
+    pi.amount !== expectedAmountMinor ||
+    (typeof pi.amount_received === "number" && pi.amount_received < expectedAmountMinor)
+  ) {
+    return {
+      ok: false,
+      error: "Stripe PaymentIntent amount mismatch",
+      statusCode: 409,
+    };
+  }
+
+  if (typeof pi.metadata?.holdId !== "string" || pi.metadata.holdId !== expectedHoldId) {
+    return {
+      ok: false,
+      error: "Stripe PaymentIntent holdId metadata is missing or does not match",
+      statusCode: 409,
+    };
   }
 
   const card = pi.latest_charge?.payment_method_details?.card;
@@ -109,6 +150,9 @@ export async function verifyStripePaymentIntentSucceeded(
     ok: true,
     cardBrand,
     cardLast4: card?.last4 ?? "4242",
+    amountMinor: pi.amount,
+    currency: actualCurrency,
+    holdId: pi.metadata.holdId,
   };
 }
 

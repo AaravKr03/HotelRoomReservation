@@ -8,6 +8,7 @@ import {
   cancelReservationByCode,
   confirmBookingTransaction,
   createAtomicHold,
+  findExistingReservationForWebhook,
   sweepExpiredHoldsTx,
   validateStayDates,
 } from "@/lib/bookingEngine";
@@ -215,8 +216,14 @@ function createInMemoryPrismaHarness(allotmentOverride?: number) {
       },
     },
     payment: {
-      async findUnique(args: { where: { webhookEventId: string } }) {
-        const p = payments.find((x) => x.webhookEventId === args.where.webhookEventId);
+      async findUnique(args: {
+        where: { webhookEventId?: string; paymentIntentId?: string };
+      }) {
+        const p = payments.find(
+          (x) =>
+            (args.where.webhookEventId && x.webhookEventId === args.where.webhookEventId) ||
+            (args.where.paymentIntentId && x.paymentIntentId === args.where.paymentIntentId)
+        );
         if (!p) return null;
         const res = reservations.find((r) => r.id === p.reservationId);
         return res ? { ...p, reservation: hydrateReservation(res) } : null;
@@ -580,5 +587,66 @@ describe("Atomic inventory concurrency, booking, idempotency & cancellation", ()
         (err.code === "HOLD_EXPIRED" || err.code === "HOLD_NOT_FOUND")
     );
     assert.equal(harness.state.reservations.length, 1, "Expired hold must not create a walk-in booking");
+  });
+
+  it("handles duplicate webhook deliveries safely across webhookEventId, paymentIntentId & idempotencyKey", async () => {
+    const harness = createInMemoryPrismaHarness(3);
+    overrideProp(prisma, "roomType", { count: async () => HOTEL_ROOMS.length });
+    overrideProp(prisma, "reservation", harness.txClient.reservation);
+    overrideProp(prisma, "payment", harness.txClient.payment);
+    overrideProp(prisma, "$transaction", async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn(harness.txClient)
+    );
+
+    const d1 = futureIso(45);
+    const d2 = futureIso(47);
+    const holdRes = await createAtomicHold({
+      roomId: HOTEL_ROOMS[0].id,
+      ratePlanId: "flex",
+      checkIn: d1,
+      checkOut: d2,
+      adults: 2,
+      children: 0,
+      climate: "AC",
+      guestUserId: "guest_wh",
+    });
+    assert.equal(holdRes.ok, true);
+    if (!holdRes.ok) return;
+
+    const initial = await confirmBookingTransaction({
+      idempotencyKey: "client_confirm_key",
+      holdId: holdRes.hold.holdId,
+      requireHold: true,
+      caller: { guestUserId: "guest_wh" },
+      guestName: "Webhook Tester",
+      guestEmail: "wh@example.com",
+      paymentIntentId: "pi_live_dup_1",
+      webhookEventId: "evt_local_hash_1",
+      provider: "stripe",
+    });
+
+    // Duplicate Stripe webhook arrives with Stripe's own evt_ ID & different idempotencyKey
+    const foundEarly = await findExistingReservationForWebhook({
+      webhookEventId: "evt_stripe_real_2",
+      paymentIntentId: "pi_live_dup_1",
+      idempotencyKey: holdRes.hold.holdId,
+    });
+    assert.equal(foundEarly?.confirmationCode, initial.confirmationCode);
+
+    // Even if confirmation transaction is re-entered directly, paymentIntentId dedups safely
+    const reentered = await confirmBookingTransaction({
+      idempotencyKey: "webhook_replay_key_2",
+      holdId: holdRes.hold.holdId,
+      requireHold: true,
+      caller: { trustedWebhook: true },
+      guestName: "Webhook Tester",
+      guestEmail: "wh@example.com",
+      paymentIntentId: "pi_live_dup_1",
+      webhookEventId: "evt_stripe_real_2",
+      provider: "stripe",
+    });
+    assert.equal(reentered.confirmationCode, initial.confirmationCode);
+    assert.equal(harness.state.reservations.length, 1);
+    assert.equal(harness.state.payments.length, 1);
   });
 });

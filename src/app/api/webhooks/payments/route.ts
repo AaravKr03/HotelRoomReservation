@@ -1,25 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { HOTEL_ROOMS } from "@/data/hotels";
+import { calculatePriceBreakdown, type ClimateChoice } from "@/lib/pricing";
 import {
   BookingConfirmationError,
   confirmBookingTransaction,
+  findExistingReservationForWebhook,
+  getActiveHold,
   verifyWebhookSignature,
 } from "@/lib/bookingEngine";
-import { verifyStripeWebhookSignature } from "@/lib/stripeServer";
+import {
+  isStripeConfigured,
+  verifyStripePaymentIntentSucceeded,
+  verifyStripeWebhookSignature,
+} from "@/lib/stripeServer";
 
 const CustomWebhookSchema = z.object({
   eventId: z.string().min(1),
   type: z.literal("payment_intent.succeeded"),
   paymentIntentId: z.string().min(1),
-  holdId: z.string().optional(),
+  holdId: z.string().min(1),
   idempotencyKey: z.string().min(1),
-  roomId: z.string().min(1),
-  ratePlanId: z.string().min(1),
-  checkIn: z.string().min(8),
-  checkOut: z.string().min(8),
-  adults: z.number().int().min(1).max(6).default(2),
-  children: z.number().int().min(0).max(4).default(0),
-  climate: z.enum(["AC", "NON_AC"]).default("AC"),
+  amountMinor: z.number().int().positive().optional(),
+  currency: z.string().optional(),
   guestName: z.string().trim().min(2).max(120),
   guestEmail: z.string().trim().email().max(160),
   specialRequests: z.string().trim().max(500).optional(),
@@ -28,7 +31,17 @@ const CustomWebhookSchema = z.object({
   cardLast4: z.string().regex(/^[A-Za-z0-9]{4}$/).optional(),
 });
 
-const StripeEventSchema = z.object({
+const StripeBaseEventSchema = z.object({
+  id: z.string().min(1),
+  type: z.string().min(1),
+  data: z
+    .object({
+      object: z.record(z.string(), z.unknown()).optional(),
+    })
+    .optional(),
+});
+
+const StripePaymentSucceededSchema = z.object({
   id: z.string().min(1),
   type: z.literal("payment_intent.succeeded"),
   data: z.object({
@@ -36,11 +49,7 @@ const StripeEventSchema = z.object({
       id: z.string().min(1),
       metadata: z
         .object({
-          holdId: z.string().optional(),
-          roomId: z.string().optional(),
-          ratePlanId: z.string().optional(),
-          checkIn: z.string().optional(),
-          checkOut: z.string().optional(),
+          holdId: z.string().min(1).optional(),
           guestName: z.string().optional(),
           guestEmail: z.string().optional(),
         })
@@ -50,6 +59,7 @@ const StripeEventSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  // 1. Verify webhook signature unconditionally
   const rawBody = await request.text();
   const stripeSignature = request.headers.get("stripe-signature");
   const aveloSignature = request.headers.get("x-avelo-signature");
@@ -64,7 +74,6 @@ export async function POST(request: NextRequest) {
     aveloSignature && verifyWebhookSignature(rawBody, aveloSignature)
   );
 
-  // Unconditional HMAC-SHA256 / Stripe-Signature verification required
   if (!validStripe && !validAvelo) {
     return NextResponse.json(
       { error: "Unauthorized webhook signature" },
@@ -72,47 +81,188 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let rawJson: unknown;
   try {
-    const rawJson = JSON.parse(rawBody);
-    const customParsed = CustomWebhookSchema.safeParse(rawJson);
-    if (customParsed.success) {
-      const reservation = await confirmBookingTransaction({
-        ...customParsed.data,
-        requireHold: Boolean(customParsed.data.holdId),
-        caller: { trustedWebhook: true },
-        webhookEventId: customParsed.data.eventId,
+    rawJson = JSON.parse(rawBody);
+  } catch {
+    return NextResponse.json({ error: "Malformed JSON webhook body" }, { status: 400 });
+  }
+
+  try {
+    if (validStripe) {
+      // 2. Confirm expected Stripe event type
+      const baseEvent = StripeBaseEventSchema.safeParse(rawJson);
+      if (!baseEvent.success) {
+        return NextResponse.json({ error: "Invalid Stripe event envelope" }, { status: 400 });
+      }
+      if (baseEvent.data.type !== "payment_intent.succeeded") {
+        return NextResponse.json(
+          { received: true, ignored: true, eventType: baseEvent.data.type },
+          { status: 200 }
+        );
+      }
+
+      const parsed = StripePaymentSucceededSchema.safeParse(rawJson);
+      if (!parsed.success) {
+        return NextResponse.json(
+          { error: "Malformed payment_intent.succeeded payload" },
+          { status: 400 }
+        );
+      }
+
+      const webhookEventId = parsed.data.id;
+      const paymentIntentId = parsed.data.data.object.id;
+      const meta = parsed.data.data.object.metadata;
+      const expectedHoldId = meta?.holdId;
+
+      if (!expectedHoldId) {
+        return NextResponse.json(
+          { error: "PaymentIntent missing required holdId metadata" },
+          { status: 400 }
+        );
+      }
+
+      // Handle duplicate webhook deliveries safely before contacting Stripe/mutating DB
+      const duplicate = await findExistingReservationForWebhook({
+        webhookEventId,
+        paymentIntentId,
+        idempotencyKey: expectedHoldId,
       });
+      if (duplicate) {
+        return NextResponse.json(
+          { received: true, duplicate: true, reservation: duplicate },
+          { status: 200 }
+        );
+      }
+
+      // 3-6 (cont.). Load canonical hold for expected amount, currency, and holdId check
+      const hold = await getActiveHold(expectedHoldId);
+      if (!hold || hold.status !== "ACTIVE" || hold.expiresAt <= new Date()) {
+        const alreadyConverted = await findExistingReservationForWebhook({
+          paymentIntentId,
+          idempotencyKey: expectedHoldId,
+        });
+        if (alreadyConverted) {
+          return NextResponse.json(
+            { received: true, duplicate: true, reservation: alreadyConverted },
+            { status: 200 }
+          );
+        }
+        return NextResponse.json(
+          { error: "Inventory hold is missing or expired" },
+          { status: 409 }
+        );
+      }
+
+      const room = HOTEL_ROOMS.find((r) => r.id === hold.roomTypeId);
+      if (!room) {
+        return NextResponse.json({ error: "Room type not found for hold" }, { status: 404 });
+      }
+      const plan =
+        room.ratePlans.find((p) => p.id === hold.ratePlanId) ?? room.ratePlans[0];
+      const breakdown = calculatePriceBreakdown(
+        room,
+        plan,
+        hold.checkIn,
+        hold.checkOut,
+        1,
+        hold.climate as ClimateChoice
+      );
+
+      // 3, 4, 5, 6. Independently retrieve & verify PaymentIntent with Stripe API
+      if (!isStripeConfigured()) {
+        return NextResponse.json(
+          { error: "STRIPE_SECRET_KEY is required to verify Stripe webhooks" },
+          { status: 503 }
+        );
+      }
+
+      const verified = await verifyStripePaymentIntentSucceeded(
+        paymentIntentId,
+        breakdown.totalMinor,
+        hold.holdId,
+        "usd"
+      );
+      if (!verified.ok) {
+        return NextResponse.json({ error: verified.error }, { status: verified.statusCode });
+      }
+
+      // 7. Only then perform transactional reservation confirmation
+      const reservation = await confirmBookingTransaction({
+        idempotencyKey: hold.holdId,
+        holdId: hold.holdId,
+        requireHold: true,
+        caller: { trustedWebhook: true },
+        guestName: meta?.guestName?.trim() || "Verified Stripe Guest",
+        guestEmail: meta?.guestEmail?.trim() || "guest@stripe-verified.local",
+        paymentIntentId,
+        webhookEventId,
+        provider: "stripe",
+        cardBrand: verified.cardBrand,
+        cardLast4: verified.cardLast4,
+      });
+
       return NextResponse.json({ received: true, reservation }, { status: 201 });
     }
 
-    const stripeParsed = StripeEventSchema.safeParse(rawJson);
-    if (stripeParsed.success) {
-      const meta = stripeParsed.data.data.object.metadata;
-      if (meta?.roomId && meta?.ratePlanId && meta?.checkIn && meta?.checkOut) {
-        const reservation = await confirmBookingTransaction({
-          idempotencyKey: meta.holdId || stripeParsed.data.data.object.id,
-          holdId: meta.holdId,
-          requireHold: Boolean(meta.holdId),
-          caller: { trustedWebhook: true },
-          roomId: meta.roomId,
-          ratePlanId: meta.ratePlanId,
-          checkIn: meta.checkIn,
-          checkOut: meta.checkOut,
-          adults: 2,
-          children: 0,
-          climate: "AC",
-          guestName: meta.guestName || "Verified Stripe Guest",
-          guestEmail: meta.guestEmail || "guest@stripe-verified.local",
-          paymentIntentId: stripeParsed.data.data.object.id,
-          webhookEventId: stripeParsed.data.id,
-          provider: "stripe",
-        });
-        return NextResponse.json({ received: true, reservation }, { status: 201 });
-      }
-      return NextResponse.json({ received: true, acknowledged: true }, { status: 200 });
+    // Internal signed sandbox webhook path (`x-avelo-signature`)
+    const customParsed = CustomWebhookSchema.safeParse(rawJson);
+    if (!customParsed.success) {
+      return NextResponse.json(
+        { error: "Invalid webhook payload", issues: customParsed.error.flatten() },
+        { status: 400 }
+      );
     }
 
-    return NextResponse.json({ error: "Unsupported webhook payload" }, { status: 400 });
+    const dupCustom = await findExistingReservationForWebhook({
+      webhookEventId: customParsed.data.eventId,
+      paymentIntentId: customParsed.data.paymentIntentId,
+      idempotencyKey: customParsed.data.idempotencyKey,
+    });
+    if (dupCustom) {
+      return NextResponse.json(
+        { received: true, duplicate: true, reservation: dupCustom },
+        { status: 200 }
+      );
+    }
+
+    const hold = await getActiveHold(customParsed.data.holdId);
+    if (!hold || hold.status !== "ACTIVE" || hold.expiresAt <= new Date()) {
+      return NextResponse.json(
+        { error: "Inventory hold is missing or expired" },
+        { status: 409 }
+      );
+    }
+
+    if (
+      customParsed.data.currency &&
+      customParsed.data.currency.toLowerCase() !== "usd"
+    ) {
+      return NextResponse.json({ error: "Currency mismatch" }, { status: 409 });
+    }
+    if (
+      customParsed.data.amountMinor !== undefined &&
+      customParsed.data.amountMinor !== hold.totalMinor
+    ) {
+      return NextResponse.json({ error: "Amount mismatch against hold" }, { status: 409 });
+    }
+
+    const reservation = await confirmBookingTransaction({
+      idempotencyKey: customParsed.data.idempotencyKey,
+      holdId: hold.holdId,
+      requireHold: true,
+      caller: { trustedWebhook: true },
+      guestName: customParsed.data.guestName,
+      guestEmail: customParsed.data.guestEmail,
+      specialRequests: customParsed.data.specialRequests,
+      paymentIntentId: customParsed.data.paymentIntentId,
+      webhookEventId: customParsed.data.eventId,
+      provider: customParsed.data.provider ?? "stripe_sandbox",
+      cardBrand: customParsed.data.cardBrand,
+      cardLast4: customParsed.data.cardLast4,
+    });
+
+    return NextResponse.json({ received: true, reservation }, { status: 201 });
   } catch (err) {
     if (err instanceof BookingConfirmationError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
