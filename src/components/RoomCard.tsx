@@ -116,7 +116,7 @@ export function RoomCard({ room, variant = "carousel", index = 0 }: RoomCardProp
           <motion.h3
             layoutId={`room-title-${room.id}`}
             transition={SPRING_SMOOTH}
-            className="font-editorial line-clamp-1 text-2xl tracking-[0.02em] text-[var(--text-primary)]"
+            className="font-editorial line-clamp-1 text-lg font-semibold tracking-tight text-[var(--text-primary)]"
           >
             {room.name}
           </motion.h3>
@@ -130,13 +130,13 @@ export function RoomCard({ room, variant = "carousel", index = 0 }: RoomCardProp
             <span className="text-[11px] font-medium text-[var(--text-secondary)]">
               From
             </span>
-            <span className="font-block text-2xl tabular-nums tracking-[0.03em] text-[var(--text-primary)]">
+            <span className="text-lg font-extrabold tabular-nums tracking-tight text-[var(--text-primary)]">
               {formatMoney(room.baseNightlyMinor)}
             </span>
             <span className="text-xs text-[var(--text-secondary)]">/ night</span>
           </div>
 
-          <div className="flex items-center gap-1 rounded-full bg-[var(--accent-obsidian)] px-2.5 py-1 font-block text-xs tabular-nums tracking-[0.06em] text-[var(--accent-foreground)] shadow-xs">
+          <div className="flex items-center gap-1 rounded-full bg-[var(--accent-obsidian)] px-2.5 py-1 text-xs font-bold tabular-nums text-[var(--accent-foreground)] shadow-xs">
             <Star className="h-3 w-3 fill-[#C7D5A6] text-[#C7D5A6] dark:fill-[#1F3B2E] dark:text-[#1F3B2E]" />
             <span>{room.rating.toFixed(1)}</span>
           </div>

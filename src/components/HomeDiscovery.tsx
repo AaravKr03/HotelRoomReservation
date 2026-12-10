@@ -144,7 +144,7 @@ export function HomeDiscovery() {
                 </div>
 
                 <div className="max-w-2xl">
-                  <h2 className="font-editorial text-[34px] leading-[1.02] tracking-[0.02em] text-[#F4EFE2] sm:text-6xl">
+                  <h2 className="font-editorial text-[28px] font-medium leading-[1.08] tracking-tight text-[#F4EFE2] sm:text-5xl">
                     {activeHero.title}
                   </h2>
                   <p className="mt-3 max-w-lg text-xs leading-relaxed text-[#DCD2B5] sm:text-sm">
@@ -169,19 +169,24 @@ export function HomeDiscovery() {
             <span className="hidden font-block text-sm tracking-[0.14em] text-[#F4EFE2]/90 sm:inline">
               {`0${heroIdx + 1} / 0${HERO_SLIDES.length}`}
             </span>
-            <div className="hidden items-center gap-1.5 sm:flex">
+            <div className="hidden items-center gap-1 sm:flex">
               {HERO_SLIDES.map((s, idx) => (
                 <button
                   key={s.id}
+                  type="button"
                   onClick={() => setHeroIdx(idx)}
                   aria-label={`Show ${s.id} hero`}
-                  className={cn(
-                    "h-1.5 rounded-full transition-all duration-300",
-                    idx === heroIdx
-                      ? "w-8 bg-[#C7D5A6]"
-                      : "w-2 bg-white/45 hover:bg-white/80"
-                  )}
-                />
+                  className="flex min-h-[24px] min-w-[24px] items-center justify-center rounded-full px-1"
+                >
+                  <span
+                    className={cn(
+                      "block h-1.5 rounded-full transition-all duration-300",
+                      idx === heroIdx
+                        ? "w-8 bg-[#C7D5A6]"
+                        : "w-2 bg-white/45 hover:bg-white/80"
+                    )}
+                  />
+                </button>
               ))}
             </div>
             <button
@@ -438,9 +443,9 @@ export function HomeDiscovery() {
                     <ShieldCheck className="h-5 w-5" />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold">Instant PMS Allocation</h3>
+                    <h3 className="text-sm font-bold">Instant Booking Confirmation</h3>
                     <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                      15-minute atomic room locks prevent double-bookings across every channel.
+                      Your reservation is held instantly with zero risk of overbooking.
                     </p>
                   </div>
                 </div>

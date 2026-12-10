@@ -104,17 +104,17 @@ html.dark body {
 }
 
 .font-editorial {
-  font-family: var(--font-oblisk), "Iowan Old Style", Georgia, serif;
-  letter-spacing: 0.025em;
-  line-height: 1.04;
-  font-weight: 400;
+  font-family: var(--font-serif);
+  letter-spacing: -0.015em;
+  line-height: 1.08;
+  font-weight: 500;
 }
 
 .font-block {
-  font-family: var(--font-theblock), var(--font-sans);
-  letter-spacing: 0.07em;
-  line-height: 1.02;
-  font-weight: 400;
+  font-family: var(--font-sans);
+  letter-spacing: 0.06em;
+  line-height: 1.1;
+  font-weight: 700;
 }
 
 .tabular-nums {

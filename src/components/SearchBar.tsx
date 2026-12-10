@@ -90,7 +90,7 @@ export function SearchBar({ onOpenFilter }: { onOpenFilter: () => void }) {
             ) : (
               <>
                 <Snowflake className="h-3.5 w-3.5" />
-                <span>AC / Non-AC</span>
+                <span>Climate Control</span>
               </>
             )}
           </button>
