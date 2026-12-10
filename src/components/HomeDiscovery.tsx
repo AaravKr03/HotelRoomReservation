@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { DESTINATION_STORIES, HOTEL_ROOMS } from "@/data/hotels";
 import { useBooking } from "@/context/BookingContext";
+import { roomMatchesSearch } from "@/lib/pricing";
 import { HeaderBar } from "@/components/HeaderBar";
 import { SearchBar } from "@/components/SearchBar";
 import { FilterSheet } from "@/components/FilterSheet";
@@ -88,25 +89,16 @@ export function HomeDiscovery() {
   const totalGuests = filters.adults + filters.children;
 
   const filteredRooms = useMemo(() => {
-    const q = filters.query.trim().toLowerCase();
-    return HOTEL_ROOMS.filter((room) => {
-      if (filters.category !== "All" && room.category !== filters.category) {
-        return false;
-      }
-      if (
-        filters.climateFilter !== "ALL" &&
-        !room.climateOptions.includes(filters.climateFilter)
-      ) {
-        return false;
-      }
-      if (room.baseNightlyMinor / 100 > filters.maxNightlyUsd) return false;
-      if (room.maxAdults + room.maxChildren < totalGuests) return false;
-      if (q) {
-        const hay = `${room.name} ${room.propertyName} ${room.location} ${room.country} ${room.category}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    return HOTEL_ROOMS.filter((room) =>
+      roomMatchesSearch(room, {
+        query: filters.query,
+        category: filters.category,
+        climateFilter: filters.climateFilter,
+        maxNightlyUsd: filters.maxNightlyUsd,
+        totalGuests,
+        onlyRefundable: filters.onlyRefundable,
+      })
+    );
   }, [filters, totalGuests]);
 
   const activeHero = HERO_SLIDES[heroIdx];

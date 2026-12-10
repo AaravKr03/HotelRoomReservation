@@ -25,33 +25,34 @@ export async function GET(
       { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
     );
   }
-  const { code } = await params;
-  const loaded = await getReservationWithAccessByCode(code);
+  try {
+    const { code } = await params;
+    const loaded = await getReservationWithAccessByCode(code);
 
-  if (
-    !loaded ||
-    (!isAuthorizedForBooking(request, loaded.access) && !isPmsAuthorized(request))
-  ) {
-    return NextResponse.json(
-      { error: "Not authorized to access this receipt" },
-      { status: 403 }
-    );
-  }
+    if (
+      !loaded ||
+      (!isAuthorizedForBooking(request, loaded.access) && !isPmsAuthorized(request))
+    ) {
+      return NextResponse.json(
+        { error: "Not authorized to access this receipt" },
+        { status: 403 }
+      );
+    }
 
-  const reservation = loaded.record;
-  const format = request.nextUrl.searchParams.get("format") ?? "html";
-  if (format === "pdf") {
-    const pdfBuffer = await generateReceiptPdfBuffer(reservation);
-    const safeFilename = reservation.confirmationCode.replace(/[^A-Za-z0-9_-]/g, "");
-    return new NextResponse(new Uint8Array(pdfBuffer), {
-      headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="Receipt-${safeFilename}.pdf"`,
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "no-store",
-      },
-    });
-  }
+    const reservation = loaded.record;
+    const format = request.nextUrl.searchParams.get("format") ?? "html";
+    if (format === "pdf") {
+      const pdfBuffer = await generateReceiptPdfBuffer(reservation);
+      const safeFilename = reservation.confirmationCode.replace(/[^A-Za-z0-9_-]/g, "");
+      return new NextResponse(new Uint8Array(pdfBuffer), {
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="Receipt-${safeFilename}.pdf"`,
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
 
   const paymentSummary = `${escapeHtml(reservation.paymentBrand)} •••• ${escapeHtml(
     reservation.paymentLast4
@@ -107,4 +108,14 @@ export async function GET(
       "Cache-Control": "no-store",
     },
   });
+  } catch (err) {
+    console.error("[GET /api/reservations/[code]/receipt] Receipt generation failed:", err);
+    return NextResponse.json(
+      {
+        error:
+          "Unable to generate receipt right now. Please try again or use Print Receipt.",
+      },
+      { status: 500 }
+    );
+  }
 }

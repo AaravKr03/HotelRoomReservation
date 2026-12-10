@@ -2,7 +2,17 @@ import { describe, it, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "@/lib/prisma";
 import { HOTEL_ROOMS } from "@/data/hotels";
-import { calculatePriceBreakdown } from "@/lib/pricing";
+import {
+  calculatePriceBreakdown,
+  getEffectiveNightlyMinor,
+  roomMatchesSearch,
+} from "@/lib/pricing";
+import {
+  calculateNights,
+  formatShortDate,
+  isValidStayDateIso,
+} from "@/lib/utils";
+import { generateReceiptPdfBuffer } from "@/lib/pdfReceipt";
 import {
   BookingConfirmationError,
   cancelReservationByCode,
@@ -648,5 +658,85 @@ describe("Atomic inventory concurrency, booking, idempotency & cancellation", ()
     assert.equal(reentered.confirmationCode, initial.confirmationCode);
     assert.equal(harness.state.reservations.length, 1);
     assert.equal(harness.state.payments.length, 1);
+  });
+});
+
+describe("QA Bug Fixes: dates, search/pricing, and PDF receipt generation", () => {
+  it("rejects out-of-range years and never produces NaN nights or Invalid Date", () => {
+    assert.equal(isValidStayDateIso("275760-12-20"), false);
+    assert.equal(isValidStayDateIso("2026-02-30"), false);
+    assert.equal(isValidStayDateIso("2027-02-15"), true);
+
+    const nights = calculateNights("2026-12-16", "275760-12-20");
+    assert.equal(Number.isFinite(nights), true);
+    assert.equal(nights, 1);
+    assert.equal(formatShortDate("275760-12-20"), "Select date");
+  });
+
+  it("matches exact amenity names and evaluates Non-AC rates under Max Nightly Rate cap", () => {
+    const baliMatches = HOTEL_ROOMS.filter((room) =>
+      roomMatchesSearch(room, {
+        query: "Jungle Plunge Pool",
+        category: "All",
+        climateFilter: "ALL",
+        maxNightlyUsd: 500,
+        totalGuests: 2,
+      })
+    );
+    assert.equal(baliMatches.some((r) => r.id === "room-ubud-bali"), true);
+
+    const poolMatches = HOTEL_ROOMS.filter((room) =>
+      roomMatchesSearch(room, {
+        query: "private pool",
+        category: "All",
+        climateFilter: "ALL",
+        maxNightlyUsd: 500,
+        totalGuests: 2,
+      })
+    );
+    assert.equal(poolMatches.some((r) => r.id === "room-santorini-cliff"), true);
+
+    const santorini = HOTEL_ROOMS.find((r) => r.id === "room-santorini-cliff")!;
+    assert.equal(getEffectiveNightlyMinor(santorini, "NON_AC"), 21500);
+    assert.equal(
+      roomMatchesSearch(santorini, {
+        query: "",
+        category: "All",
+        climateFilter: "NON_AC",
+        maxNightlyUsd: 220,
+        totalGuests: 2,
+      }),
+      true
+    );
+  });
+
+  it("generates a valid PDF buffer using registered Helvetica standard fonts", async () => {
+    const pdf = await generateReceiptPdfBuffer({
+      confirmationCode: "HTL-EF449D5F",
+      pmsReservationId: "PMS-KYOTO-1",
+      propertyName: "Aman Kyoto Pavilion",
+      location: "Kyoto, Japan",
+      roomName: "Kamo Hinoki Onsen Suite",
+      ratePlanName: "Standard Flexible",
+      checkIn: "2027-02-15",
+      checkOut: "2027-02-18",
+      adults: 2,
+      children: 0,
+      climate: "AC",
+      guestName: "Aarav Kumar",
+      guestEmail: "aarav@example.com",
+      paymentBrand: "Visa",
+      paymentLast4: "4242",
+      createdAt: new Date().toISOString(),
+      breakdown: {
+        nights: 3,
+        roomSubtotalMinor: 59700,
+        taxesMinor: 7164,
+        cityFeesMinor: 4500,
+        totalMinor: 71364,
+      },
+    });
+    assert.ok(pdf.length > 500);
+    assert.equal(pdf.subarray(0, 5).toString("utf8"), "%PDF-");
   });
 });

@@ -28,7 +28,14 @@ import {
 import type { HotelRoom } from "@/data/hotels";
 import { addDaysIso, useBooking } from "@/context/BookingContext";
 import { calculatePriceBreakdown, type ClimateChoice } from "@/lib/pricing";
-import { calculateNights, formatMoney, formatShortDate, cn } from "@/lib/utils";
+import {
+  calculateNights,
+  formatMoney,
+  formatShortDate,
+  cn,
+  getMaxBookingDateIso,
+  isValidStayDateIso,
+} from "@/lib/utils";
 import {
   SPRING_BOUNCY,
   SPRING_SMOOTH,
@@ -59,6 +66,15 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [isReserving, setIsReserving] = useState(false);
   const [reserveError, setReserveError] = useState("");
+  const [checkInDraft, setCheckInDraft] = useState(filters.checkIn);
+  const [dateError, setDateError] = useState("");
+
+  const todayIso = new Date().toISOString().split("T")[0];
+  const maxBookingIso = getMaxBookingDateIso();
+
+  useEffect(() => {
+    setCheckInDraft(filters.checkIn);
+  }, [filters.checkIn]);
 
   const nights = calculateNights(filters.checkIn, filters.checkOut);
   const maxGuests = room.maxAdults + room.maxChildren;
@@ -508,10 +524,17 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
               </span>
               <input
                 type="date"
-                value={filters.checkIn}
+                min={todayIso}
+                max={maxBookingIso}
+                value={checkInDraft}
                 onChange={(e) => {
                   const val = e.target.value;
-                  if (!val) return;
+                  setCheckInDraft(val);
+                  if (!isValidStayDateIso(val) || val < todayIso) {
+                    setDateError(`Choose a valid check-in date (today to ${maxBookingIso}).`);
+                    return;
+                  }
+                  setDateError("");
                   updateFilters({
                     checkIn: val,
                     checkOut: addDaysIso(val, nights),
@@ -519,6 +542,9 @@ export function RoomPreviewClient({ room }: { room: HotelRoom }) {
                 }}
                 className="mt-1 w-full bg-transparent text-base font-bold text-[var(--text-primary)] focus:outline-none sm:text-sm"
               />
+              {dateError && (
+                <p className="mt-1 text-[11px] font-semibold text-rose-500">{dateError}</p>
+              )}
             </label>
 
             {/* Number of Days / Nights Stepper */}

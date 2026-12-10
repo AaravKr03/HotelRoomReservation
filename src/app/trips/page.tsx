@@ -25,14 +25,30 @@ export default function TripsItineraryPage() {
   const { reservations, cancelReservation, currentUser, setAuthModalOpen } = useBooking();
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [receiptModalRes, setReceiptModalRes] = useState<ReservationRecord | null>(null);
+  const [cancelTargetRes, setCancelTargetRes] = useState<ReservationRecord | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState("");
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState("");
 
   useEffect(() => {
-    if (!receiptModalRes) return;
+    if (!receiptModalRes && !cancelTargetRes) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setReceiptModalRes(null);
+      if (e.key === "Escape") {
+        setReceiptModalRes(null);
+        if (!isCancelling) {
+          setCancelTargetRes(null);
+          setCancelError("");
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
+  }, [receiptModalRes, cancelTargetRes, isCancelling]);
+
+  useEffect(() => {
+    setPdfError("");
+    setIsDownloadingPdf(false);
   }, [receiptModalRes]);
 
   const activeRes = reservations[selectedIdx] ?? reservations[0];
@@ -186,7 +202,10 @@ export default function TripsItineraryPage() {
 
                     {activeRes.status !== "CANCELLED" && (
                       <button
-                        onClick={() => cancelReservation(activeRes.confirmationCode)}
+                        onClick={() => {
+                          setCancelError("");
+                          setCancelTargetRes(activeRes);
+                        }}
                         className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/30 px-4 py-2.5 text-xs font-bold text-rose-500 hover:bg-rose-500/10"
                       >
                         <Ban className="h-3.5 w-3.5" />
@@ -367,17 +386,59 @@ export default function TripsItineraryPage() {
                   </div>
                 </div>
 
+                {pdfError && (
+                  <p
+                    role="alert"
+                    className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-500"
+                  >
+                    {pdfError}
+                  </p>
+                )}
+
                 <div className="flex flex-col gap-2.5 pt-2 sm:flex-row">
-                  <a
-                    href={`/api/reservations/${encodeURIComponent(
-                      receiptModalRes.confirmationCode
-                    )}/receipt?format=pdf`}
-                    download={`Receipt-${receiptModalRes.confirmationCode}.pdf`}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent-obsidian)] py-3 text-xs font-bold text-[var(--accent-foreground)]"
+                  <button
+                    type="button"
+                    disabled={isDownloadingPdf}
+                    onClick={async () => {
+                      if (isDownloadingPdf) return;
+                      setPdfError("");
+                      setIsDownloadingPdf(true);
+                      try {
+                        const url = `/api/reservations/${encodeURIComponent(
+                          receiptModalRes.confirmationCode
+                        )}/receipt?format=pdf`;
+                        const res = await fetch(url, { cache: "no-store" });
+                        if (!res.ok) {
+                          const errJson = await res.json().catch(() => null);
+                          throw new Error(
+                            errJson?.error ??
+                              `Could not download PDF receipt (HTTP ${res.status}). Try Print Receipt instead.`
+                          );
+                        }
+                        const blob = await res.blob();
+                        const objectUrl = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = objectUrl;
+                        link.download = `Receipt-${receiptModalRes.confirmationCode}.pdf`;
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+                      } catch (err) {
+                        setPdfError(
+                          err instanceof Error
+                            ? err.message
+                            : "Unable to download PDF receipt. Please use Print Receipt."
+                        );
+                      } finally {
+                        setIsDownloadingPdf(false);
+                      }
+                    }}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent-obsidian)] py-3 text-xs font-bold text-[var(--accent-foreground)] disabled:opacity-60"
                   >
                     <Download className="h-4 w-4" />
-                    Download PDF Receipt
-                  </a>
+                    {isDownloadingPdf ? "Preparing PDF..." : "Download PDF Receipt"}
+                  </button>
                   <button
                     onClick={() => window.print()}
                     className="flex flex-1 items-center justify-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-3 text-xs font-bold text-[var(--text-primary)]"
@@ -386,6 +447,116 @@ export default function TripsItineraryPage() {
                     Print Receipt
                   </button>
                 </div>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Reservation Cancellation Confirmation Dialog */}
+      <AnimatePresence>
+        {cancelTargetRes && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => {
+                if (!isCancelling) {
+                  setCancelTargetRes(null);
+                  setCancelError("");
+                }
+              }}
+              className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs"
+            />
+            <motion.div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="cancel-dialog-title"
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              transition={SPRING_SMOOTH}
+              className="fixed inset-x-4 top-24 z-50 mx-auto max-w-md rounded-[28px] border border-[var(--border-glass)] bg-[var(--bg-surface)] p-6 shadow-2xl backdrop-blur-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-rose-500">
+                    Confirm Cancellation
+                  </p>
+                  <h3 id="cancel-dialog-title" className="mt-1 text-lg font-extrabold">
+                    Cancel Reservation {cancelTargetRes.confirmationCode}?
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={isCancelling}
+                  onClick={() => {
+                    setCancelTargetRes(null);
+                    setCancelError("");
+                  }}
+                  aria-label="Close cancellation dialog"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--bg-subtle)] disabled:opacity-50"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                Are you sure you want to cancel{" "}
+                <span className="font-bold text-[var(--text-primary)]">
+                  {cancelTargetRes.roomName}
+                </span>{" "}
+                ({formatShortDate(cancelTargetRes.checkIn)} –{" "}
+                {formatShortDate(cancelTargetRes.checkOut)})? This will release your suite
+                inventory immediately.
+              </p>
+
+              {cancelError && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-500"
+                >
+                  {cancelError}
+                </p>
+              )}
+
+              <div className="mt-5 flex flex-col-reverse gap-2.5 sm:flex-row">
+                <button
+                  type="button"
+                  disabled={isCancelling}
+                  onClick={() => {
+                    setCancelTargetRes(null);
+                    setCancelError("");
+                  }}
+                  className="flex-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2.5 text-xs font-bold text-[var(--text-primary)] disabled:opacity-50"
+                >
+                  Keep Stay
+                </button>
+                <button
+                  type="button"
+                  disabled={isCancelling}
+                  onClick={async () => {
+                    if (isCancelling) return;
+                    setCancelError("");
+                    setIsCancelling(true);
+                    try {
+                      await cancelReservation(cancelTargetRes.confirmationCode);
+                      setCancelTargetRes(null);
+                    } catch (err) {
+                      setCancelError(
+                        err instanceof Error
+                          ? err.message
+                          : "Unable to cancel reservation right now."
+                      );
+                    } finally {
+                      setIsCancelling(false);
+                    }
+                  }}
+                  className="flex-1 rounded-full bg-rose-600 py-2.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                >
+                  {isCancelling ? "Cancelling..." : "Confirm Cancel"}
+                </button>
               </div>
             </motion.div>
           </>

@@ -16,6 +16,9 @@ const cspHeader = [
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["pdfkit"],
+  outputFileTracingIncludes: {
+    "/api/reservations/[code]/receipt": ["./node_modules/pdfkit/js/standard-fonts/**"],
+  },
   images: {
     remotePatterns: [
       {

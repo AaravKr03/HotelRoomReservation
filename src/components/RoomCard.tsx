@@ -6,6 +6,7 @@ import { motion } from "framer-motion";
 import { Heart, Star, MapPin } from "lucide-react";
 import type { HotelRoom } from "@/data/hotels";
 import { useBooking } from "@/context/BookingContext";
+import { getEffectiveNightlyMinor } from "@/lib/pricing";
 import { formatMoney, cn } from "@/lib/utils";
 import { SPRING_BOUNCY, SPRING_SMOOTH } from "@/components/MotionPrimitives";
 
@@ -16,9 +17,10 @@ interface RoomCardProps {
 }
 
 export function RoomCard({ room, variant = "carousel", index = 0 }: RoomCardProps) {
-  const { favorites, toggleFavorite, getEffectiveRoomAllotment } = useBooking();
+  const { favorites, toggleFavorite, filters, getEffectiveRoomAllotment } = useBooking();
   const isFav = favorites.includes(room.id);
   const { available, stopSell } = getEffectiveRoomAllotment(room);
+  const displayNightlyMinor = getEffectiveNightlyMinor(room, filters.climateFilter);
 
   return (
     <motion.div
@@ -131,7 +133,7 @@ export function RoomCard({ room, variant = "carousel", index = 0 }: RoomCardProp
               From
             </span>
             <span className="text-lg font-extrabold tabular-nums tracking-tight text-[var(--text-primary)]">
-              {formatMoney(room.baseNightlyMinor)}
+              {formatMoney(displayNightlyMinor)}
             </span>
             <span className="text-xs text-[var(--text-secondary)]">/ night</span>
           </div>

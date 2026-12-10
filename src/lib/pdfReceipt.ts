@@ -1,15 +1,26 @@
-import PDFDocument from "pdfkit";
+import PDFDocument, * as pdfkitNs from "pdfkit";
 import Helvetica from "pdfkit/standard-fonts/Helvetica";
 import HelveticaBold from "pdfkit/standard-fonts/HelveticaBold";
 import { formatMoney } from "@/lib/utils";
 import { stripControlChars } from "@/lib/security";
 
-const pdfCtor = PDFDocument as typeof PDFDocument & {
-  registerStdFonts?: (...fonts: unknown[]) => void;
-};
-if (typeof pdfCtor.registerStdFonts === "function") {
-  pdfCtor.registerStdFonts(Helvetica, HelveticaBold);
+function ensureStandardFontsRegistered(): void {
+  const ns = pdfkitNs as unknown as {
+    registerStdFonts?: (...fonts: unknown[]) => void;
+    default?: { registerStdFonts?: (...fonts: unknown[]) => void };
+  };
+  const register =
+    typeof ns.registerStdFonts === "function"
+      ? ns.registerStdFonts
+      : typeof ns.default?.registerStdFonts === "function"
+        ? ns.default.registerStdFonts
+        : undefined;
+  if (register) {
+    register(Helvetica, HelveticaBold);
+  }
 }
+
+ensureStandardFontsRegistered();
 
 interface ReceiptInput {
   confirmationCode: string;
@@ -40,6 +51,7 @@ interface ReceiptInput {
 export async function generateReceiptPdfBuffer(
   rawReservation: ReceiptInput
 ): Promise<Buffer> {
+  ensureStandardFontsRegistered();
   const reservation: ReceiptInput = {
     ...rawReservation,
     confirmationCode: stripControlChars(rawReservation.confirmationCode),

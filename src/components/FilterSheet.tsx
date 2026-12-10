@@ -1,10 +1,15 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Minus, Plus, ShieldCheck, Snowflake, Wind } from "lucide-react";
 import { addDaysIso, useBooking } from "@/context/BookingContext";
-import { calculateNights, cn } from "@/lib/utils";
+import {
+  calculateNights,
+  cn,
+  getMaxBookingDateIso,
+  isValidStayDateIso,
+} from "@/lib/utils";
 import { SPRING_SMOOTH } from "@/components/MotionPrimitives";
 
 export function FilterSheet({
@@ -16,6 +21,42 @@ export function FilterSheet({
 }) {
   const { filters, updateFilters, setStayNights } = useBooking();
   const nights = calculateNights(filters.checkIn, filters.checkOut);
+  const [checkInDraft, setCheckInDraft] = useState(filters.checkIn);
+  const [checkOutDraft, setCheckOutDraft] = useState(filters.checkOut);
+  const [dateError, setDateError] = useState("");
+
+  const todayIso = new Date().toISOString().split("T")[0];
+  const maxBookingIso = getMaxBookingDateIso();
+
+  useEffect(() => {
+    setCheckInDraft(filters.checkIn);
+    setCheckOutDraft(filters.checkOut);
+  }, [filters.checkIn, filters.checkOut, open]);
+
+  useEffect(() => {
+    if (open) setDateError("");
+  }, [open]);
+
+  const validateRawDiff = (startIso: string, endIso: string): string | null => {
+    if (!isValidStayDateIso(startIso) || !isValidStayDateIso(endIso)) {
+      return `Please enter a valid stay date between today and ${maxBookingIso}.`;
+    }
+    if (startIso < todayIso) {
+      return "Check-in date cannot be in the past.";
+    }
+    const diff = Math.round(
+      (new Date(`${endIso}T00:00:00Z`).getTime() -
+        new Date(`${startIso}T00:00:00Z`).getTime()) /
+        (1000 * 60 * 60 * 24)
+    );
+    if (!Number.isFinite(diff) || diff < 1) {
+      return "Check-out must be at least 1 night after check-in.";
+    }
+    if (diff > 30) {
+      return "Online stays can be booked for up to 30 nights.";
+    }
+    return null;
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -67,38 +108,79 @@ export function FilterSheet({
 
             <div className="flex-1 space-y-4 overflow-y-auto px-6 pb-4">
               {/* Dates & Number of Days/Nights */}
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Check-in
-                  </span>
-                  <input
-                    type="date"
-                    value={filters.checkIn}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (!val) return;
-                      updateFilters({
-                        checkIn: val,
-                        checkOut: addDaysIso(val, nights),
-                      });
-                    }}
-                    className="mt-1 w-full bg-transparent text-sm font-bold text-[var(--text-primary)] focus:outline-none"
-                  />
-                </label>
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Check-in
+                    </span>
+                    <input
+                      type="date"
+                      min={todayIso}
+                      max={maxBookingIso}
+                      value={checkInDraft}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCheckInDraft(val);
+                        if (!isValidStayDateIso(val) || val < todayIso) {
+                          setDateError(`Please select a valid check-in date (today to ${maxBookingIso}).`);
+                          return;
+                        }
+                        const nextOut = addDaysIso(val, nights);
+                        setDateError("");
+                        setCheckOutDraft(nextOut);
+                        updateFilters({ checkIn: val, checkOut: nextOut });
+                      }}
+                      className="mt-1 w-full bg-transparent text-sm font-bold text-[var(--text-primary)] focus:outline-none"
+                    />
+                  </label>
 
-                <label className="block rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-                  <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-                    Check-out
-                  </span>
-                  <input
-                    type="date"
-                    min={addDaysIso(filters.checkIn, 1)}
-                    value={filters.checkOut}
-                    onChange={(e) => updateFilters({ checkOut: e.target.value })}
-                    className="mt-1 w-full bg-transparent text-sm font-bold text-[var(--text-primary)] focus:outline-none"
-                  />
-                </label>
+                  <label
+                    className={cn(
+                      "block rounded-2xl border bg-[var(--bg-canvas)] p-3",
+                      dateError ? "border-rose-500/70" : "border-[var(--border-subtle)]"
+                    )}
+                  >
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                      Check-out
+                    </span>
+                    <input
+                      type="date"
+                      min={addDaysIso(filters.checkIn, 1)}
+                      max={addDaysIso(filters.checkIn, 30)}
+                      value={checkOutDraft}
+                      aria-invalid={Boolean(dateError)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCheckOutDraft(val);
+                        const err = validateRawDiff(filters.checkIn, val);
+                        if (err) {
+                          setDateError(err);
+                          return;
+                        }
+                        setDateError("");
+                        updateFilters({ checkOut: val });
+                      }}
+                      className="mt-1 w-full bg-transparent text-sm font-bold text-[var(--text-primary)] focus:outline-none"
+                    />
+                  </label>
+                </div>
+                {dateError && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-500">
+                    <span>{dateError}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCheckInDraft(filters.checkIn);
+                        setCheckOutDraft(filters.checkOut);
+                        setDateError("");
+                      }}
+                      className="shrink-0 font-bold underline"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Explicit Number of Days / Nights Selector */}
@@ -313,10 +395,19 @@ export function FilterSheet({
 
             <div className="border-t border-[var(--border-subtle)] bg-[var(--bg-glass)] px-6 py-4 backdrop-blur-xl">
               <button
-                onClick={onClose}
+                onClick={() => {
+                  if (dateError) {
+                    // Reject invalid keyboard date and restore last valid date cleanly
+                    setCheckInDraft(filters.checkIn);
+                    setCheckOutDraft(filters.checkOut);
+                    setDateError("");
+                    return;
+                  }
+                  onClose();
+                }}
                 className="w-full rounded-full bg-[var(--accent-obsidian)] py-3.5 text-sm font-bold text-[var(--accent-foreground)] shadow-lg transition-opacity hover:opacity-90"
               >
-                Apply Selection
+                {dateError ? "Revert Invalid Date & Keep Stay" : "Apply Selection"}
               </button>
             </div>
           </motion.div>

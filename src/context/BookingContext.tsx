@@ -7,6 +7,7 @@ import {
   type ClimateChoice,
   type PriceBreakdown,
 } from "@/lib/pricing";
+import { isValidStayDateIso } from "@/lib/utils";
 
 export interface InventoryHold {
   holdId: string;
@@ -149,9 +150,12 @@ function getFutureDate(daysAhead: number): string {
 }
 
 export function addDaysIso(baseIso: string, days: number): string {
-  const d = new Date(`${baseIso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + Math.max(1, days));
-  return d.toISOString().split("T")[0];
+  const safeBase = isValidStayDateIso(baseIso) ? baseIso : getFutureDate(7);
+  const safeDays = Number.isFinite(days) ? Math.max(1, Math.min(30, Math.round(days))) : 1;
+  const d = new Date(`${safeBase}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + safeDays);
+  const nextIso = d.toISOString().split("T")[0];
+  return isValidStayDateIso(nextIso) ? nextIso : getFutureDate(8);
 }
 
 const DEFAULT_FILTERS: SearchFilters = {
@@ -283,7 +287,28 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const updateFilters = useCallback((patch: Partial<SearchFilters>) => {
-    setFilters((prev) => ({ ...prev, ...patch }));
+    setFilters((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.checkIn !== undefined && !isValidStayDateIso(patch.checkIn)) {
+        next.checkIn = prev.checkIn;
+      }
+      if (patch.checkOut !== undefined && !isValidStayDateIso(patch.checkOut)) {
+        next.checkOut = prev.checkOut;
+      }
+      if (next.checkOut <= next.checkIn) {
+        next.checkOut = addDaysIso(next.checkIn, 1);
+      } else {
+        const diffDays = Math.round(
+          (new Date(`${next.checkOut}T00:00:00Z`).getTime() -
+            new Date(`${next.checkIn}T00:00:00Z`).getTime()) /
+            (1000 * 60 * 60 * 24)
+        );
+        if (!Number.isFinite(diffDays) || diffDays < 1 || diffDays > 30) {
+          next.checkOut = addDaysIso(next.checkIn, Math.max(1, Math.min(30, diffDays || 3)));
+        }
+      }
+      return next;
+    });
   }, []);
 
   const setStayNights = useCallback((nights: number) => {
@@ -472,6 +497,14 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
 
   const cancelReservation = useCallback(
     async (confirmationCode: string) => {
+      const res = await fetch(
+        `/api/reservations/${encodeURIComponent(confirmationCode)}/cancel`,
+        { method: "POST" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Unable to cancel reservation right now.");
+      }
       setReservations((prev) =>
         prev.map((r) =>
           r.confirmationCode === confirmationCode
@@ -479,13 +512,7 @@ export function BookingProvider({ children }: { children: React.ReactNode }) {
             : r
         )
       );
-      try {
-        await fetch(
-          `/api/reservations/${encodeURIComponent(confirmationCode)}/cancel`,
-          { method: "POST" }
-        );
-        await refreshFromServer();
-      } catch {}
+      await refreshFromServer();
     },
     [refreshFromServer]
   );

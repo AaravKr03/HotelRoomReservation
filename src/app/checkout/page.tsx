@@ -64,7 +64,11 @@ export default function CheckoutPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [processStage, setProcessStage] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string>("");
+  const [nameError, setNameError] = useState<string>("");
+  const [emailError, setEmailError] = useState<string>("");
 
+  const guestNameInputRef = useRef<HTMLInputElement | null>(null);
+  const guestEmailInputRef = useRef<HTMLInputElement | null>(null);
   const cardContainerRef = useRef<HTMLDivElement | null>(null);
   const stripeRef = useRef<StripeClient | null>(null);
   const cardElementRef = useRef<StripeCardElement | null>(null);
@@ -181,7 +185,24 @@ export default function CheckoutPage() {
     e.preventDefault();
     if (isProcessing || !activeHold) return;
 
+    const trimmedName = guestName.trim();
+    const trimmedEmail = guestEmail.trim();
+    setNameError("");
+    setEmailError("");
     setErrorMessage("");
+
+    if (trimmedName.length < 2) {
+      setNameError("Please enter the Primary Guest Name (at least 2 non-space characters).");
+      guestNameInputRef.current?.focus();
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setEmailError("Please enter a valid email address for your receipt.");
+      guestEmailInputRef.current?.focus();
+      return;
+    }
+
     setLockedHold(activeHold);
     setIsProcessing(true);
     try {
@@ -195,9 +216,9 @@ export default function CheckoutPage() {
       const last4 = (digits.slice(-4) || "4242").padStart(4, "0").slice(-4);
 
       const record = await confirmReservation({
-        guestName,
-        guestEmail,
-        specialRequests,
+        guestName: trimmedName,
+        guestEmail: trimmedEmail,
+        specialRequests: specialRequests.trim(),
         cardLast4: last4,
         cardBrand: digits.startsWith("5")
           ? "Mastercard"
@@ -210,7 +231,7 @@ export default function CheckoutPage() {
                 const res = await stripeRef.current!.confirmCardPayment(clientSecret, {
                   payment_method: {
                     card: cardElementRef.current!,
-                    billing_details: { name: guestName, email: guestEmail },
+                    billing_details: { name: trimmedName, email: trimmedEmail },
                   },
                 });
                 if (res.error) {
@@ -282,12 +303,28 @@ export default function CheckoutPage() {
                   Primary Guest Name
                 </span>
                 <input
+                  ref={guestNameInputRef}
                   required
                   value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
+                  aria-invalid={Boolean(nameError)}
+                  onChange={(e) => {
+                    setGuestName(e.target.value);
+                    if (nameError && e.target.value.trim().length >= 2) {
+                      setNameError("");
+                    }
+                  }}
                   placeholder="Aarav Kumar"
-                  className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+                  className={`mt-1 w-full rounded-2xl border bg-[var(--bg-canvas)] px-4 py-3 text-base font-semibold focus:outline-none focus:ring-2 sm:text-sm ${
+                    nameError
+                      ? "border-rose-500/80 focus:ring-rose-500/35"
+                      : "border-[var(--border-subtle)] focus:ring-[var(--accent)]/40"
+                  }`}
                 />
+                {nameError && (
+                  <p role="alert" className="mt-1.5 text-xs font-semibold text-rose-500">
+                    {nameError}
+                  </p>
+                )}
               </label>
 
               <label className="block">
@@ -295,13 +332,27 @@ export default function CheckoutPage() {
                   Email for Receipt
                 </span>
                 <input
+                  ref={guestEmailInputRef}
                   required
                   type="email"
                   value={guestEmail}
-                  onChange={(e) => setGuestEmail(e.target.value)}
+                  aria-invalid={Boolean(emailError)}
+                  onChange={(e) => {
+                    setGuestEmail(e.target.value);
+                    if (emailError) setEmailError("");
+                  }}
                   placeholder="guest@example.com"
-                  className="mt-1 w-full rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-3 text-base font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/40 sm:text-sm"
+                  className={`mt-1 w-full rounded-2xl border bg-[var(--bg-canvas)] px-4 py-3 text-base font-semibold focus:outline-none focus:ring-2 sm:text-sm ${
+                    emailError
+                      ? "border-rose-500/80 focus:ring-rose-500/35"
+                      : "border-[var(--border-subtle)] focus:ring-[var(--accent)]/40"
+                  }`}
                 />
+                {emailError && (
+                  <p role="alert" className="mt-1.5 text-xs font-semibold text-rose-500">
+                    {emailError}
+                  </p>
+                )}
               </label>
 
               <label className="block">
