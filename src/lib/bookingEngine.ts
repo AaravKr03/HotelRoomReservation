@@ -8,10 +8,23 @@ import { calculatePriceBreakdown, type ClimateChoice } from "@/lib/pricing";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-function getSigningSecret(): string {
+const EPHEMERAL_DEV_WEBHOOK_SECRET = crypto.randomBytes(32).toString("hex");
+
+function getWebhookSigningSecret(): string {
   const configured = process.env.STRIPE_WEBHOOK_SECRET?.trim();
   if (configured && configured.length >= 16) {
     return configured;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("STRIPE_WEBHOOK_SECRET must be configured in production");
+  }
+  return EPHEMERAL_DEV_WEBHOOK_SECRET;
+}
+
+function getPaymentTokenSecret(): string {
+  const dedicated = process.env.PAYMENT_TOKEN_SECRET?.trim();
+  if (dedicated && dedicated.length >= 16) {
+    return dedicated;
   }
   return getSessionSecret();
 }
@@ -347,7 +360,7 @@ export async function releaseHoldById(
 
 export function signWebhookPayload(payloadString: string): string {
   return crypto
-    .createHmac("sha256", getSigningSecret())
+    .createHmac("sha256", getWebhookSigningSecret())
     .update(payloadString)
     .digest("hex");
 }
@@ -367,16 +380,22 @@ export function signIntentToken(data: {
   holdId: string;
   paymentIntentId: string;
   amountMinor: number;
+  provider: "stripe" | "stripe_sandbox";
 }): string {
-  const payload = `${data.holdId}:${data.paymentIntentId}:${data.amountMinor}`;
+  const payload = `intent:v1:${data.holdId}:${data.paymentIntentId}:${data.amountMinor}:${data.provider}`;
   return crypto
-    .createHmac("sha256", getSigningSecret())
+    .createHmac("sha256", getPaymentTokenSecret())
     .update(payload)
     .digest("hex");
 }
 
 export function verifyIntentToken(
-  data: { holdId: string; paymentIntentId: string; amountMinor: number },
+  data: {
+    holdId: string;
+    paymentIntentId: string;
+    amountMinor: number;
+    provider: "stripe" | "stripe_sandbox";
+  },
   token: string
 ): boolean {
   const expected = signIntentToken(data);
@@ -1053,20 +1072,25 @@ export async function updatePmsInventory(input: {
   const room = HOTEL_ROOMS.find((r) => r.id === input.roomId);
   if (!room) throw new Error("Room type not found");
 
-  const today = new Date().toISOString().split("T")[0];
+  const todayDate = new Date();
+  todayDate.setUTCHours(0, 0, 0, 0);
+  const today = todayDate.toISOString().split("T")[0];
+  const horizonDate = new Date(todayDate);
+  horizonDate.setUTCDate(horizonDate.getUTCDate() + 180);
+  const maxDate = horizonDate.toISOString().split("T")[0];
 
   await prisma.$transaction(async (tx) => {
     if (input.allotmentDelta !== undefined) {
       const boundedDelta = Math.max(-10, Math.min(50, input.allotmentDelta));
       const nextAllotment = Math.max(0, room.totalAllotment + boundedDelta);
       await tx.dailyInventory.updateMany({
-        where: { roomTypeId: room.id, stayDate: { gte: today } },
+        where: { roomTypeId: room.id, stayDate: { gte: today, lte: maxDate } },
         data: { totalAllotment: nextAllotment },
       });
     }
     if (input.stopSell !== undefined) {
       await tx.dailyInventory.updateMany({
-        where: { roomTypeId: room.id, stayDate: { gte: today } },
+        where: { roomTypeId: room.id, stayDate: { gte: today, lte: maxDate } },
         data: { stopSell: input.stopSell },
       });
     }
@@ -1078,7 +1102,7 @@ export async function updatePmsInventory(input: {
         action: "ARI_UPDATE",
         status: "SYNCED",
         payloadJson: JSON.stringify(input),
-        responseJson: JSON.stringify({ updatedFromDate: today }),
+        responseJson: JSON.stringify({ updatedFromDate: today, updatedToDate: maxDate }),
       },
     });
   });

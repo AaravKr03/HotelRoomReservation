@@ -21,11 +21,8 @@ export function getSessionSecret(): string {
   const dedicated = process.env.SESSION_SECRET?.trim();
   if (dedicated && dedicated.length >= 16) return dedicated;
 
-  const fallbackWebhook = process.env.STRIPE_WEBHOOK_SECRET?.trim();
-  if (fallbackWebhook && fallbackWebhook.length >= 16) return fallbackWebhook;
-
   if (process.env.NODE_ENV === "production") {
-    throw new Error("SESSION_SECRET must be configured in production");
+    throw new Error("SESSION_SECRET must be configured in production (min 16 chars)");
   }
   return EPHEMERAL_DEV_SECRET;
 }
@@ -236,12 +233,6 @@ export function verifyPmsCredentials(username: string, password: string): boolea
 }
 
 export function isPmsAuthorized(request: NextRequest): boolean {
-  const headerKey = request.headers.get("x-pms-admin-key");
-  const envPass = process.env.PMS_ADMIN_KEY?.trim();
-  if (headerKey && envPass && envPass.length >= 12 && constantTimeMatch(headerKey, envPass)) {
-    return true;
-  }
-
   const raw = request.cookies.get(PMS_COOKIE_NAME)?.value;
   if (!raw) return false;
   const dotIdx = raw.lastIndexOf(".");

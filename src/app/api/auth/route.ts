@@ -14,6 +14,8 @@ import {
   verifySameOrigin,
 } from "@/lib/security";
 
+const DUMMY_SCRYPT_HASH = `scrypt:${"00".repeat(16)}:${"00".repeat(64)}`;
+
 const AuthActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("signup"),
@@ -90,13 +92,18 @@ export async function POST(request: NextRequest) {
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
 
     if (parsed.data.action === "signup") {
+      // Derive scrypt hash upfront so existing vs new accounts exhibit uniform response timing.
+      const passwordHash = hashPassword(parsed.data.password);
       const existing = await prisma.guestUser.findUnique({
         where: { email: normalizedEmail },
       });
       if (existing) {
         return NextResponse.json(
-          { error: "An account with this email already exists." },
-          { status: 409 }
+          {
+            error:
+              "Unable to complete registration with those details. Please check your input or sign in.",
+          },
+          { status: 400 }
         );
       }
 
@@ -104,7 +111,7 @@ export async function POST(request: NextRequest) {
         data: {
           name: stripControlChars(parsed.data.name),
           email: normalizedEmail,
-          passwordHash: hashPassword(parsed.data.password),
+          passwordHash,
           avatarUrl: null,
           isDemo: false,
         },
@@ -119,7 +126,11 @@ export async function POST(request: NextRequest) {
     const found = await prisma.guestUser.findUnique({
       where: { email: normalizedEmail },
     });
-    if (!found || !verifyPassword(parsed.data.password, found.passwordHash)) {
+    const passwordMatches = verifyPassword(
+      parsed.data.password,
+      found?.passwordHash ?? DUMMY_SCRYPT_HASH
+    );
+    if (!found || !passwordMatches) {
       return NextResponse.json(
         { error: "Invalid email or password" },
         { status: 401 }

@@ -6,6 +6,20 @@ interface Bucket {
 }
 
 const buckets = new Map<string, Bucket>();
+const MAX_BUCKETS = 10_000;
+
+function pruneExpiredBuckets(now: number): void {
+  for (const [k, b] of buckets.entries()) {
+    if (b.resetAt <= now) {
+      buckets.delete(k);
+    }
+  }
+  while (buckets.size >= MAX_BUCKETS) {
+    const oldestKey = buckets.keys().next().value;
+    if (!oldestKey) break;
+    buckets.delete(oldestKey);
+  }
+}
 
 export function checkRateLimit(
   key: string,
@@ -17,7 +31,12 @@ export function checkRateLimit(
   const existing = buckets.get(key);
   if (!existing || existing.resetAt <= now) {
     if (increment) {
+      if (buckets.size >= MAX_BUCKETS) {
+        pruneExpiredBuckets(now);
+      }
       buckets.set(key, { count: 1, resetAt: now + windowMs });
+    } else if (existing) {
+      buckets.delete(key);
     }
     return { allowed: true, retryAfterSeconds: 0 };
   }
@@ -34,25 +53,63 @@ export function checkRateLimit(
 }
 
 export function getClientIdentifier(request: NextRequest): string {
+  const vercelIp = request.headers.get("x-vercel-forwarded-for");
+  if (vercelIp) {
+    const first = vercelIp.split(",")[0]?.trim();
+    if (first) return first;
+  }
+
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {
-    return forwarded.split(",")[0].trim();
+    const hops = forwarded
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (hops.length > 0) {
+      // Rightmost hop is appended by the immediate reverse proxy rather than client-spoofed leftmost header.
+      return hops[hops.length - 1];
+    }
   }
-  return request.headers.get("x-real-ip") ?? "local-client";
+  return "local-client";
 }
 
 export function verifySameOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get("origin");
-  const rawHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  const host = rawHost?.split(",")[0]?.trim();
-  if (!origin) return true; // Non-browser / curl / same-origin fetch without Origin header
-  if (!host) return false;
-  try {
-    const parsed = new URL(origin);
-    return parsed.host === host;
-  } catch {
+  const secFetchSite = request.headers.get("sec-fetch-site")?.toLowerCase().trim();
+  if (secFetchSite === "cross-site") {
     return false;
   }
+
+  const rawHost =
+    request.headers.get("host") ??
+    request.headers.get("x-vercel-forwarded-host") ??
+    request.headers.get("x-forwarded-host");
+  const host = rawHost?.split(",")[0]?.trim();
+
+  const origin = request.headers.get("origin");
+  if (origin) {
+    if (!host) return false;
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+
+  const referer = request.headers.get("referer");
+  if (referer) {
+    if (!host) return false;
+    try {
+      return new URL(referer).host === host;
+    } catch {
+      return false;
+    }
+  }
+
+  // Allow non-browser server-to-server/CLI calls omitting Origin/Referer when not flagged cross-site.
+  return true;
 }
 
 export function stripControlChars(input: string): string {

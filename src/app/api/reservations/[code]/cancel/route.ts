@@ -4,7 +4,7 @@ import {
   getReservationWithAccessByCode,
 } from "@/lib/bookingEngine";
 import { isAuthorizedForBooking, isPmsAuthorized } from "@/lib/guestSession";
-import { verifySameOrigin } from "@/lib/security";
+import { checkRateLimit, getClientIdentifier, verifySameOrigin } from "@/lib/security";
 
 export async function POST(
   request: NextRequest,
@@ -12,6 +12,13 @@ export async function POST(
 ) {
   if (!verifySameOrigin(request)) {
     return NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
+  }
+  const rl = checkRateLimit(`cancel_post:${getClientIdentifier(request)}`, 15, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many cancellation attempts. Please wait shortly." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
   }
   const { code } = await params;
   const loaded = await getReservationWithAccessByCode(code);

@@ -6,7 +6,7 @@ import {
   updatePmsInventory,
 } from "@/lib/bookingEngine";
 import { isPmsAuthorized } from "@/lib/guestSession";
-import { verifySameOrigin } from "@/lib/security";
+import { checkRateLimit, getClientIdentifier, verifySameOrigin } from "@/lib/security";
 
 const PmsPatchSchema = z.object({
   roomId: z.string().min(1),
@@ -15,6 +15,13 @@ const PmsPatchSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
+  const rl = checkRateLimit(`pms_get:${getClientIdentifier(request)}`, 60, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests" },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
   const authorized = isPmsAuthorized(request);
   if (!authorized) {
     const publicSummary = await getPublicInventorySummary();
@@ -33,6 +40,13 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   if (!verifySameOrigin(request)) {
     return NextResponse.json({ error: "Cross-origin request rejected" }, { status: 403 });
+  }
+  const rl = checkRateLimit(`pms_patch:${getClientIdentifier(request)}`, 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many PMS update requests" },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
   }
   if (!isPmsAuthorized(request)) {
     return NextResponse.json(
@@ -53,7 +67,10 @@ export async function PATCH(request: NextRequest) {
     const updated = await updatePmsInventory(parsed.data);
     return NextResponse.json({ authorized: true, ...updated });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "PMS update failed";
-    return NextResponse.json({ error: msg }, { status: 400 });
+    if (err instanceof Error && err.message === "Room type not found") {
+      return NextResponse.json({ error: "Room type not found" }, { status: 404 });
+    }
+    console.error("[PATCH /api/pms] Unexpected error:", err);
+    return NextResponse.json({ error: "PMS update failed" }, { status: 400 });
   }
 }

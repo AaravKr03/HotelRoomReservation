@@ -10,6 +10,7 @@ import {
   verifyWebhookSignature,
 } from "@/lib/bookingEngine";
 import {
+  getActivePaymentProvider,
   isStripeConfigured,
   verifyStripePaymentIntentSucceeded,
   verifyStripeWebhookSignature,
@@ -214,6 +215,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (
+      getActivePaymentProvider() === "stripe" ||
+      customParsed.data.provider === "stripe"
+    ) {
+      return NextResponse.json(
+        { error: "Stripe payments must be delivered with a valid stripe-signature header" },
+        { status: 403 }
+      );
+    }
+
     const dupCustom = await findExistingReservationForWebhook({
       webhookEventId: customParsed.data.eventId,
       paymentIntentId: customParsed.data.paymentIntentId,
@@ -257,7 +268,7 @@ export async function POST(request: NextRequest) {
       specialRequests: customParsed.data.specialRequests,
       paymentIntentId: customParsed.data.paymentIntentId,
       webhookEventId: customParsed.data.eventId,
-      provider: customParsed.data.provider ?? "stripe_sandbox",
+      provider: "stripe_sandbox",
       cardBrand: customParsed.data.cardBrand,
       cardLast4: customParsed.data.cardLast4,
     });
@@ -267,7 +278,7 @@ export async function POST(request: NextRequest) {
     if (err instanceof BookingConfirmationError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
     }
-    const message = err instanceof Error ? err.message : "Webhook processing failed";
-    return NextResponse.json({ error: message }, { status: 409 });
+    console.error("[POST /api/webhooks/payments] Unexpected error:", err);
+    return NextResponse.json({ error: "Webhook processing failed" }, { status: 409 });
   }
 }

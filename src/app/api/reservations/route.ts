@@ -1,15 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { HOTEL_ROOMS } from "@/data/hotels";
-import { calculatePriceBreakdown, type ClimateChoice } from "@/lib/pricing";
 import {
-  assertHoldOwnership,
   BookingConfirmationError,
   confirmBookingTransaction,
-  getActiveHold,
   listReservationsForGuest,
-  verifyIntentToken,
 } from "@/lib/bookingEngine";
+import { verifyHoldPaymentAuthorization } from "@/lib/paymentVerification";
 import {
   attachAuthorizedBookingCookie,
   readAuthorizedBookingCodes,
@@ -22,6 +18,7 @@ const ReservationSchema = z.object({
   holdId: z.string().min(1),
   paymentIntentId: z.string().min(1),
   intentToken: z.string().min(16),
+  provider: z.enum(["stripe", "stripe_sandbox"]).optional(),
   roomId: z.string().min(1),
   ratePlanId: z.string().min(1),
   checkIn: z.string().min(8),
@@ -82,54 +79,31 @@ export async function POST(request: NextRequest) {
       ownerToken: ownerToken ?? undefined,
     };
 
-    const hold = await getActiveHold(parsed.data.holdId);
-    if (!hold) {
+    const authResult = await verifyHoldPaymentAuthorization({
+      holdId: parsed.data.holdId,
+      paymentIntentId: parsed.data.paymentIntentId,
+      intentToken: parsed.data.intentToken,
+      clientProvider: parsed.data.provider,
+      caller,
+      fallbackCardBrand: parsed.data.paymentBrand,
+      fallbackCardLast4: parsed.data.paymentLast4,
+    });
+    if (!authResult.ok) {
       return NextResponse.json(
-        { error: "Inventory hold has expired or is invalid", code: "HOLD_NOT_FOUND" },
-        { status: 409 }
-      );
-    }
-    assertHoldOwnership(hold, caller);
-
-    const room = HOTEL_ROOMS.find((r) => r.id === hold.roomTypeId);
-    if (!room) {
-      return NextResponse.json({ error: "Room not found" }, { status: 404 });
-    }
-    const plan =
-      room.ratePlans.find((p) => p.id === hold.ratePlanId) ?? room.ratePlans[0];
-    const breakdown = calculatePriceBreakdown(
-      room,
-      plan,
-      hold.checkIn,
-      hold.checkOut,
-      1,
-      hold.climate as ClimateChoice
-    );
-
-    if (
-      !verifyIntentToken(
-        {
-          holdId: hold.holdId,
-          paymentIntentId: parsed.data.paymentIntentId,
-          amountMinor: breakdown.totalMinor,
-        },
-        parsed.data.intentToken
-      )
-    ) {
-      return NextResponse.json(
-        { error: "Unauthorized reservation request: invalid payment token" },
-        { status: 403 }
+        { error: authResult.error, ...(authResult.code ? { code: authResult.code } : {}) },
+        { status: authResult.statusCode }
       );
     }
 
     const record = await confirmBookingTransaction({
       ...parsed.data,
-      holdId: hold.holdId,
+      holdId: authResult.hold.holdId,
       requireHold: true,
       caller,
       idempotencyKey,
-      cardBrand: parsed.data.paymentBrand,
-      cardLast4: parsed.data.paymentLast4,
+      provider: authResult.provider,
+      cardBrand: authResult.cardBrand,
+      cardLast4: authResult.cardLast4,
     });
 
     const response = NextResponse.json(record, { status: 201 });
@@ -139,7 +113,10 @@ export async function POST(request: NextRequest) {
     if (err instanceof BookingConfirmationError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: err.statusCode });
     }
-    const msg = err instanceof Error ? err.message : "Failed to confirm booking";
-    return NextResponse.json({ error: msg }, { status: 409 });
+    console.error("[POST /api/reservations] Unexpected error:", err);
+    return NextResponse.json(
+      { error: "Unable to confirm reservation right now." },
+      { status: 409 }
+    );
   }
 }

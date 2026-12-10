@@ -12,7 +12,10 @@ import {
 } from "@/lib/bookingEngine";
 import { readGuestSession, readOwnerToken } from "@/lib/guestSession";
 import { checkRateLimit, getClientIdentifier, verifySameOrigin } from "@/lib/security";
-import { createStripePaymentIntent, isStripeConfigured } from "@/lib/stripeServer";
+import {
+  createStripePaymentIntent,
+  getActivePaymentProvider,
+} from "@/lib/stripeServer";
 
 const IntentSchema = z.object({
   holdId: z.string().min(1),
@@ -95,15 +98,13 @@ export async function POST(request: NextRequest) {
       activeHold.climate as ClimateChoice
     );
 
-    const stripeEnabled =
-      isStripeConfigured() &&
-      Boolean(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim().startsWith("pk_"));
+    const serverProvider = getActivePaymentProvider();
 
     let paymentIntentId: string;
     let clientSecret: string;
-    let provider: "stripe" | "stripe_sandbox" = "stripe_sandbox";
+    const provider = serverProvider;
 
-    if (stripeEnabled) {
+    if (serverProvider === "stripe") {
       const pi = await createStripePaymentIntent({
         amountMinor: breakdown.totalMinor,
         holdId: activeHold.holdId,
@@ -113,7 +114,6 @@ export async function POST(request: NextRequest) {
       });
       paymentIntentId = pi.paymentIntentId;
       clientSecret = pi.clientSecret;
-      provider = "stripe";
     } else {
       paymentIntentId = `pi_${crypto.randomBytes(8).toString("hex")}`;
       clientSecret = `${paymentIntentId}_secret_${crypto.randomBytes(8).toString("hex")}`;
@@ -123,6 +123,7 @@ export async function POST(request: NextRequest) {
       holdId: activeHold.holdId,
       paymentIntentId,
       amountMinor: breakdown.totalMinor,
+      provider,
     });
 
     return NextResponse.json({

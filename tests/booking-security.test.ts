@@ -1,19 +1,30 @@
-import { describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { prisma } from "@/lib/prisma";
 import {
   attachAuthorizedBookingCookie,
   attachGuestSessionCookie,
   constantTimeMatch,
+  getSessionSecret,
   isAuthorizedForBooking,
+  isPmsAuthorized,
   isPmsConfigured,
   readAuthorizedBookingCodes,
   readGuestSession,
   verifyPmsCredentials,
 } from "@/lib/guestSession";
 import { hashPassword, verifyPassword } from "@/lib/auth";
-import { checkRateLimit, verifySameOrigin } from "@/lib/security";
-import { signWebhookPayload, verifyWebhookSignature } from "@/lib/bookingEngine";
+import { checkRateLimit, getClientIdentifier, verifySameOrigin } from "@/lib/security";
+import {
+  signIntentToken,
+  signWebhookPayload,
+  verifyIntentToken,
+  verifyWebhookSignature,
+} from "@/lib/bookingEngine";
+import { HOTEL_ROOMS } from "@/data/hotels";
+import { calculatePriceBreakdown } from "@/lib/pricing";
+import { verifyHoldPaymentAuthorization } from "@/lib/paymentVerification";
 import {
   verifyStripePaymentIntentSucceeded,
   verifyStripeWebhookSignature,
@@ -313,5 +324,185 @@ describe("Webhook signatures, CSRF origin check & rate limiter", () => {
       globalThis.fetch = prevFetch;
       process.env.STRIPE_SECRET_KEY = prevSecret;
     }
+  });
+});
+
+describe("Security audit regression hardening", () => {
+  it("binds intent tokens to provider and blocks stripe_sandbox downgrade when Stripe is active", async () => {
+    const prevSession = process.env.SESSION_SECRET;
+    const prevSecret = process.env.STRIPE_SECRET_KEY;
+    const prevPk = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY;
+    const prevFetch = globalThis.fetch;
+
+    process.env.SESSION_SECRET = "test-session-secret-minimum-32-chars-ok";
+    process.env.STRIPE_SECRET_KEY = "sk_test_mock_key_12345";
+    process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY = "pk_test_mock_key_12345";
+
+    const d1 = new Date(Date.now() + 10 * 86400000).toISOString().split("T")[0];
+    const d2 = new Date(Date.now() + 12 * 86400000).toISOString().split("T")[0];
+    const room = HOTEL_ROOMS.find((r) => r.id === "room-kyoto-ryokan")!;
+    const plan = room.ratePlans.find((p) => p.id === "flex")!;
+    const breakdown = calculatePriceBreakdown(room, plan, d1, d2, 1, "AC");
+
+    const token = signIntentToken({
+      holdId: "hold_sec_1",
+      paymentIntentId: "pi_sec_1",
+      amountMinor: breakdown.totalMinor,
+      provider: "stripe",
+    });
+
+    assert.equal(
+      verifyIntentToken(
+        {
+          holdId: "hold_sec_1",
+          paymentIntentId: "pi_sec_1",
+          amountMinor: breakdown.totalMinor,
+          provider: "stripe_sandbox",
+        },
+        token
+      ),
+      false
+    );
+
+    const roomTypeDesc = Object.getOwnPropertyDescriptor(prisma, "roomType");
+    const txDesc = Object.getOwnPropertyDescriptor(prisma, "$transaction");
+
+    Object.defineProperty(prisma, "roomType", {
+      configurable: true,
+      writable: true,
+      value: { count: async () => HOTEL_ROOMS.length },
+    });
+    Object.defineProperty(prisma, "$transaction", {
+      configurable: true,
+      writable: true,
+      value: async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          inventoryHold: {
+            findMany: async () => [],
+            findUnique: async () => ({
+              id: "hold_row_1",
+              holdId: "hold_sec_1",
+              roomTypeId: room.id,
+              ratePlanId: plan.id,
+              checkIn: d1,
+              checkOut: d2,
+              adults: 2,
+              children: 0,
+              climate: "AC",
+              totalMinor: breakdown.totalMinor,
+              guestUserId: "user_A",
+              ownerToken: null,
+              status: "ACTIVE",
+              expiresAt: new Date(Date.now() + 600_000),
+            }),
+          },
+        }),
+    });
+
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          id: "pi_sec_1",
+          status: "requires_payment_method",
+          amount: breakdown.totalMinor,
+          currency: "usd",
+          metadata: { holdId: "hold_sec_1" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )) as typeof fetch;
+
+    try {
+      const downgradeAttempt = await verifyHoldPaymentAuthorization({
+        holdId: "hold_sec_1",
+        paymentIntentId: "pi_sec_1",
+        intentToken: token,
+        clientProvider: "stripe_sandbox",
+        caller: { guestUserId: "user_A" },
+      });
+      assert.equal(downgradeAttempt.ok, false);
+      assert.equal(downgradeAttempt.statusCode, 403);
+
+      const unpaidAttempt = await verifyHoldPaymentAuthorization({
+        holdId: "hold_sec_1",
+        paymentIntentId: "pi_sec_1",
+        intentToken: token,
+        clientProvider: "stripe",
+        caller: { guestUserId: "user_A" },
+      });
+      assert.equal(unpaidAttempt.ok, false);
+      assert.equal(unpaidAttempt.statusCode, 402);
+    } finally {
+      if (roomTypeDesc) Object.defineProperty(prisma, "roomType", roomTypeDesc);
+      else delete (prisma as unknown as Record<string, unknown>).roomType;
+      if (txDesc) Object.defineProperty(prisma, "$transaction", txDesc);
+      else delete (prisma as unknown as Record<string, unknown>).$transaction;
+      mock.restoreAll();
+      globalThis.fetch = prevFetch;
+      process.env.SESSION_SECRET = prevSession;
+      process.env.STRIPE_SECRET_KEY = prevSecret;
+      process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY = prevPk;
+    }
+  });
+
+  it("rejects raw x-pms-admin-key header bypass and separates SESSION_SECRET from webhook secret", () => {
+    const prevKey = process.env.PMS_ADMIN_KEY;
+    const prevSession = process.env.SESSION_SECRET;
+    const prevWebhook = process.env.STRIPE_WEBHOOK_SECRET;
+    const prevNodeEnv = (process.env as Record<string, string | undefined>).NODE_ENV;
+
+    try {
+      process.env.PMS_ADMIN_KEY = "Strong-Staff-Secret-Key-99!";
+      const headerBypassReq = makeMockRequest({
+        headers: { "x-pms-admin-key": "Strong-Staff-Secret-Key-99!" },
+      });
+      assert.equal(isPmsAuthorized(headerBypassReq), false);
+
+      delete process.env.SESSION_SECRET;
+      process.env.STRIPE_WEBHOOK_SECRET = "whsec_isolated_webhook_secret_1234";
+      (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+      assert.throws(() => getSessionSecret(), /SESSION_SECRET must be configured/);
+    } finally {
+      process.env.PMS_ADMIN_KEY = prevKey;
+      process.env.SESSION_SECRET = prevSession;
+      process.env.STRIPE_WEBHOOK_SECRET = prevWebhook;
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+    }
+  });
+
+  it("hardens client IP extraction against leftmost spoofing and enforces Sec-Fetch-Site/Referer", () => {
+    const spoofedXffReq = makeMockRequest({
+      headers: { "x-forwarded-for": "1.2.3.4, 203.0.113.9" },
+    });
+    assert.equal(getClientIdentifier(spoofedXffReq), "203.0.113.9");
+
+    const vercelIpReq = makeMockRequest({
+      headers: {
+        "x-forwarded-for": "1.2.3.4",
+        "x-vercel-forwarded-for": "198.51.100.42",
+      },
+    });
+    assert.equal(getClientIdentifier(vercelIpReq), "198.51.100.42");
+
+    const crossSiteFetchReq = makeMockRequest({
+      headers: { "sec-fetch-site": "cross-site", host: "hotel-seven-swart.vercel.app" },
+    });
+    assert.equal(verifySameOrigin(crossSiteFetchReq), false);
+
+    const crossRefererReq = makeMockRequest({
+      headers: {
+        referer: "https://evil.example.com/attack",
+        host: "hotel-seven-swart.vercel.app",
+      },
+    });
+    assert.equal(verifySameOrigin(crossRefererReq), false);
+
+    const spoofedForwardedHostReq = makeMockRequest({
+      headers: {
+        origin: "https://evil.example.com",
+        host: "hotel-seven-swart.vercel.app",
+        "x-forwarded-host": "evil.example.com",
+      },
+    });
+    assert.equal(verifySameOrigin(spoofedForwardedHostReq), false);
   });
 });

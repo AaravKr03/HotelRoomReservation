@@ -66,8 +66,8 @@ export async function POST(request: NextRequest) {
     }
     return response;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Could not lock inventory";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    console.error("[POST /api/holds] Unexpected error:", err);
+    return NextResponse.json({ error: "Could not lock inventory right now" }, { status: 500 });
   }
 }
 

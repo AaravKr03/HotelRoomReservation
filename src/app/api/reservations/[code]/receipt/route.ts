@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getReservationWithAccessByCode } from "@/lib/bookingEngine";
 import { generateReceiptPdfBuffer } from "@/lib/pdfReceipt";
 import { isAuthorizedForBooking, isPmsAuthorized } from "@/lib/guestSession";
+import { checkRateLimit, getClientIdentifier } from "@/lib/security";
 import { formatMoney } from "@/lib/utils";
 
 function escapeHtml(value: string): string {
@@ -17,6 +18,13 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ code: string }> }
 ) {
+  const rl = checkRateLimit(`receipt_get:${getClientIdentifier(request)}`, 30, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many receipt requests. Please wait shortly." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
   const { code } = await params;
   const loaded = await getReservationWithAccessByCode(code);
 

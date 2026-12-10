@@ -1,8 +1,21 @@
 import crypto from "node:crypto";
 
+export type PaymentProvider = "stripe" | "stripe_sandbox";
+
 export function isStripeConfigured(): boolean {
   const secret = process.env.STRIPE_SECRET_KEY?.trim();
   return Boolean(secret && (secret.startsWith("sk_test_") || secret.startsWith("sk_live_")));
+}
+
+export function isStripeClientConfigured(): boolean {
+  return (
+    isStripeConfigured() &&
+    Boolean(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.trim().startsWith("pk_"))
+  );
+}
+
+export function getActivePaymentProvider(): PaymentProvider {
+  return isStripeClientConfigured() ? "stripe" : "stripe_sandbox";
 }
 
 export async function createStripePaymentIntent(params: {
